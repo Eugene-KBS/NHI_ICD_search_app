@@ -129,30 +129,37 @@ def load_enrich(path):
     return d
 
 
-# ---- search-only fixes (fx): typo/variant corrections + zh<->en body-part bridge ----------
+# ---- fixes to the official text: display corrections (E, R) + search-only terms (S, C, bridge) ----------
 def load_fixes(path):
-    """tools/nhi_fixes.tsv -> ({wrong_word: (add_terms, note)}, {code: (add_terms, note)}). Missing file -> empty."""
-    words, codes = {}, {}
+    """tools/nhi_fixes.tsv -> {"E": {wrong: (right, note)}, "R": {code: [(field, wrong, right, note)]},
+    "S": {wrong: ([terms], note)}, "C": {code: ([terms], note)}}. Missing file -> all empty."""
+    fx = {"E": {}, "R": {}, "S": {}, "C": {}}
     if not path or not os.path.exists(path):
-        return words, codes
+        return fx
     with open(path, encoding="utf-8") as f:
         for line in f:
             if not line.strip() or line.startswith("#"):
                 continue
             p = line.rstrip("\n").split("\t")
-            if len(p) < 3:
-                raise GateError("bad fixes line: %r" % line[:60])
-            kind, key, val = p[0], p[1], p[2]
-            note = p[3] if len(p) > 3 else ""
-            if kind == "E":
-                if not re.fullmatch(r"[a-z]+", key):
-                    raise GateError("fixes: E key must be one lowercase word: %r" % key)
-                words[key] = (val.split(), note)
-            elif kind == "C":
-                codes[key] = (val.split(), note)
-            else:
-                raise GateError("fixes: unknown type %r" % kind)
-    return words, codes
+            kind = p[0]
+            try:
+                if kind == "E":
+                    if not re.fullmatch(r"[a-z]+", p[1]) or not p[2].strip():
+                        raise GateError("fixes: E needs one lowercase word and a replacement: %r" % p[1:3])
+                    fx["E"][p[1]] = (p[2].strip(), p[3] if len(p) > 3 else "")
+                elif kind == "R":
+                    if p[2] not in ("zh", "en") or not p[3] or p[4] == p[3]:
+                        raise GateError("fixes: bad R rule: %r" % p[1:5])
+                    fx["R"].setdefault(p[1], []).append((p[2], p[3], p[4], p[5] if len(p) > 5 else ""))
+                elif kind == "S":
+                    fx["S"].setdefault(p[1], ([], ""))[0].extend(p[2].split())
+                elif kind == "C":
+                    fx["C"][p[1]] = (p[2].split(), p[3] if len(p) > 3 else "")
+                else:
+                    raise GateError("fixes: unknown type %r" % kind)
+            except IndexError:
+                raise GateError("fixes: too few columns: %r" % line[:60])
+    return fx
 
 
 def load_bridge(path):
@@ -171,12 +178,48 @@ def load_bridge(path):
     return out
 
 
-def fixes_for(code, zh, en, old_en, kw, fixes, bridge, pre=()):
-    """Search-only extra terms for one row, as a space-joined string ('' when none).
-    Displayed zh/en are never touched. Terms already present in the row's own zh/en/kw are skipped."""
-    wfix, cfix = fixes
+def match_case(tok, new):
+    if len(tok) > 1 and tok.isupper():
+        return new.upper()
+    if tok[:1].isupper():
+        return new[:1].upper() + new[1:]
+    return new
+
+
+def apply_display_fixes(code, zh, en, fixes):
+    """Correct clear typos in the DISPLAYED names. -> (zh, en, orig, wrong_texts, warnings).
+    orig = {"zh"/"en": text before the correction} for the fields that changed (None when nothing changed);
+    wrong_texts = the replaced wording, kept searchable (someone may type what the official PDF says)."""
+    cur, orig, wrong, warns = {"zh": zh, "en": en}, {}, [], []
+    for field, bad, good, _note in fixes["R"].get(code, []):
+        t = cur[field]
+        if t.count(bad) != 1:
+            warns.append("%s %s: %r not found exactly once (official text changed? review tools/nhi_fixes.tsv)" % (code, field, bad))
+            continue
+        orig.setdefault(field, t)
+        cur[field] = t.replace(bad, good)
+        wrong.append(bad)
+
+    def sub(m):
+        tok = m.group(0)
+        hit = fixes["E"].get(tok.lower())
+        if not hit:
+            return tok
+        wrong.append(tok)
+        return match_case(tok, hit[0])
+
+    new_en = re.sub(r"(?<![A-Za-z0-9])[A-Za-z]+(?![A-Za-z0-9])", sub, cur["en"]) if fixes["E"] else cur["en"]  # whole words only: "Cholestero1" is not touched
+    if new_en != cur["en"]:
+        orig.setdefault("en", cur["en"])
+        cur["en"] = new_en
+    return cur["zh"], cur["en"], (orig or None), wrong, warns
+
+
+def fixes_for(code, zh, en, old_en, kw, fixes, bridge, pre=(), wrong=()):
+    """Search-only extra terms for one row (zh/en = the displayed text), as a space-joined string ('' when none).
+    Terms already present in the row's own zh/en are skipped."""
     nzh, nen = norm(zh), norm(en)
-    have = set(re.findall(r"[a-z0-9]+", nen))  # words the official English already has (kw words do NOT count:
+    have = set(re.findall(r"[a-z0-9]+", nen))  # words the English already has (kw words do NOT count:
     add = []                                   # kw is the lower-weight abbreviation field, fx is the normal-weight one)
 
     def put(terms):
@@ -192,12 +235,17 @@ def fixes_for(code, zh, en, old_en, kw, fixes, bridge, pre=()):
             add.append(t)
 
     put(pre)                                      # old English words missing from the official English
-    for w in re.findall(r"[a-z]+", nen):          # typo / variant spelling -> correct spelling
-        if w in wfix:
-            put(wfix[w][0])
-    if code in cfix:
-        put(cfix[code][0])
-    en_all = nen + " " + norm(old_en)               # official English + the old hand-curated English
+    wrong_tokens = []
+    for w in wrong:                               # the wording that was corrected stays searchable
+        wrong_tokens += re.findall(r"[a-z0-9]+", norm(w)) + re.findall(r"[㐀-鿿]+", norm(w))
+    put(wrong_tokens)
+    seen = set(re.findall(r"[a-z]+", nen)) | set(wrong_tokens)
+    for w in seen:                                # variant spellings / fragments -> search-only terms
+        if w in fixes["S"]:
+            put(fixes["S"][w][0])
+    if code in fixes["C"]:
+        put(fixes["C"][code][0])
+    en_all = nen + " " + norm(old_en)               # displayed English + the old hand-curated English
     for _concept, zh_re, en_re, zh_terms, en_terms in bridge:
         z_has, e_has = bool(zh_re.search(nzh)), bool(en_re.search(en_all))
         if z_has and not e_has:
@@ -224,20 +272,25 @@ def check_gates(off, prev_points):
             raise GateError("%d of %d point values changed (> 30%%)" % (len(changed), len(common)))
 
 
-def build(raw, today, enrich, prev_points=None, fixes=None, bridge=None):
+def build(raw, today, enrich, prev_points=None, fixes=None, bridge=None, warn=None):
     off = read_official(raw, today)
     check_gates(off, prev_points)
-    fixes = fixes or ({}, {})
+    fixes = fixes or {"E": {}, "R": {}, "S": {}, "C": {}}
     bridge = bridge or []
+    warn = warn if warn is not None else []
     rows = []
     for c, (zh, en, pts, note) in sorted(off.items()):
         old = enrich.get(c, ("", ""))
         en = en or old[1]  # official English name blank -> keep the hand-curated one from the old data
+        zh, en, orig, wrong, w = apply_display_fixes(c, zh, en, fixes)
+        warn.extend(w)
         kw, extra = keywords(c, zh, en, old)
         row = [c, zh, en, pts, note, kw]
-        fx = fixes_for(c, zh, en, old[1], kw, fixes, bridge, extra)
-        if fx:
-            row.append(fx)  # 7th element, optional: search-only terms (docs/DATA_FIXES.md)
+        fx = fixes_for(c, zh, en, old[1], kw, fixes, bridge, extra, wrong)
+        if orig:
+            row += [fx, orig]  # 7th = fx (may be ''), 8th = the text before the correction (docs/DATA_FIXES.md)
+        elif fx:
+            row.append(fx)     # 7th element, optional: search-only terms
         rows.append(row)
     doc = {"v": 2, "date": today, "source": SOURCE, "count": len(rows), "rows": rows}
     return doc, off
@@ -288,7 +341,8 @@ def main(argv=None):
             ap.error("give --fetch or --csv PATH")
         prev = load_prev(a.out)
         fixes, bridge = load_fixes(a.fixes), load_bridge(a.bridge)
-        doc, off = build(raw, a.today, load_enrich(a.enrich), prev, fixes, bridge)
+        warns = []
+        doc, off = build(raw, a.today, load_enrich(a.enrich), prev, fixes, bridge, warns)
     except (GateError, UnicodeDecodeError) as e:
         print("GATE FAILED: %s -- %s left untouched" % (e, a.out), file=sys.stderr)
         return 1
@@ -296,9 +350,13 @@ def main(argv=None):
         print("ERROR: %s" % e, file=sys.stderr)
         return 1
     report(off, prev)
-    nfx = sum(1 for r in doc["rows"] if len(r) > 6)
-    missing = sorted(c for c in fixes[1] if c not in off)
-    print("search-only fixes: %d rows have fx (%d typo rules, %d per-code rules, %d bridge concepts)" % (nfx, len(fixes[0]), len(fixes[1]), len(bridge)))
+    nfx = sum(1 for r in doc["rows"] if len(r) > 6 and r[6])
+    ncor = sum(1 for r in doc["rows"] if len(r) > 7)
+    print("fixes: %d rows with search-only fx, %d rows with a corrected display name (%d typo rules, %d per-code rules, %d search-only rules, %d bridge concepts)"
+          % (nfx, ncor, len(fixes["E"]), sum(len(v) for v in fixes["R"].values()), len(fixes["S"]) + len(fixes["C"]), len(bridge)))
+    for w in warns:
+        print("  WARNING: " + w)
+    missing = sorted(set(list(fixes["C"]) + list(fixes["R"])) - set(off))
     if missing:
         print("  WARNING: per-code fixes for codes no longer in the official file: %s" % " ".join(missing))
     tmp = a.out + ".tmp"

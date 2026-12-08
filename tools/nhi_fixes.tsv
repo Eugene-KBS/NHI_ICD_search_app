@@ -1,151 +1,157 @@
 # 官方資料更正表（人工審過；每月自動更新重建 nhi.json 時套用，見 docs/DATA_FIXES.md）
-# 欄位以 TAB 分隔：類型 / 鍵 / 要補進搜尋的詞（空白分隔，可中英混合）/ 說明（選填，查碼指令會顯示）
-#   E <錯字或異體拼法> <正確字>：官方英文名稱裡出現這個「字」（整字比對）→ 補上正確字
-#   C <代碼> <詞>：該代碼補上這些詞（用於官方中英名稱互相矛盾或截斷）
-# 補進去的詞只供搜尋，不會顯示；官方顯示的文字（中文名、英文名、點數、規範）一律照原文，不改。
-# 新增規則前先看 python3 tools/audit_nhi.py 的候選清單；不確定是不是錯字，不要加。
-E	accelator	accelerator	官方英文拼字錯誤
-E	acromio	acromioclavicular	官方寫 acromio-clavicle
-E	actabular	acetabular	官方英文拼字錯誤
-E	alchohol	alcohol	官方英文拼字錯誤
-E	anerior	anterior	官方英文拼字錯誤
-E	anteriro	anterior	官方英文拼字錯誤
-E	antige	antigen	官方英文拼字錯誤
-E	apporach	approach	官方英文拼字錯誤
-E	appratus	apparatus	官方英文拼字錯誤
-E	aqureous	aqueous	官方英文拼字錯誤
-E	arthoplasty	arthroplasty	官方英文拼字錯誤
-E	arthrodeis	arthrodesis	官方英文拼字錯誤
-E	autologus	autologous	官方英文拼字錯誤
-E	biliubin	bilirubin	官方英文拼字錯誤
-E	botolilum	botulinum	官方英文拼字錯誤
-E	bronchioral	bronchiolar bronchiole	官方英文拼字錯誤
-E	bronchopulmonory	bronchopulmonary	官方英文拼字錯誤
-E	calaitonin	calcitonin	官方英文拼字錯誤
-E	catheterlization	catheterization	官方英文拼字錯誤
-E	ccircle	circle	官方英文拼字錯誤
-E	celectomy	varicocelectomy varicocele	官方寫 Varico-celectomy
-E	cemmunication	communication	官方英文拼字錯誤
-E	cervica	cervical	官方英文拼字錯誤
-E	cholestered	cholesterol	官方英文拼字錯誤
-E	cholestero	cholesterol	官方英文拼字錯誤
-E	chyuria	chyluria	官方英文拼字錯誤
-E	closuer	closure	官方英文拼字錯誤
-E	compatment	compartment	官方英文拼字錯誤
-E	concomitent	concomitant	官方英文拼字錯誤
-E	conjuctival	conjunctival	官方英文拼字錯誤
+# 欄位以 TAB 分隔。補進搜尋的詞只供搜尋、不顯示；「顯示更正」會改畫面上的字，並把官方原文留在 nhi.json 每列的第 8 欄 orig。
+#   E <錯字> <正確字或片語> [說明]            顯示更正＋搜尋：官方英文裡這個「整字」（不分大小寫）換成正確字；錯字本身仍可搜尋
+#   R <代碼> <zh|en> <官方原文片語> <更正後> [說明]  顯示更正：只改該代碼該欄位裡出現「恰好一次」的片語（找不到就跳過並警告，不會失敗）
+#   S <錯字或異體字> <要補的詞> [說明]         只搜尋、不改畫面：異體拼法（lymphoedema）、拿不準的字
+#   C <代碼> <要補的詞> [說明]                 只搜尋、不改畫面：該代碼補詞（官方中英互相矛盾、不知道哪個對時，兩種說法都查得到）
+# 原則：只改「明確是錯字」的；拿不準、英式／美式拼法、兩邊互相矛盾而無法判斷的，一律只補搜尋、不動畫面。
+# 新增規則前先跑 python3 -I tools/audit_nhi.py；不確定是不是錯字，不要加。
+E	accelator	accelerator	
+E	actabular	acetabular	
+E	alchohol	alcohol	
+E	anerior	anterior	
+E	anteriro	anterior	
+E	antige	antigen	
+E	apporach	approach	
+E	appratus	apparatus	
+E	aqureous	aqueous	
+E	arthoplasty	arthroplasty	
+E	arthrodeis	arthrodesis	
+E	autologus	autologous	
+E	biliubin	bilirubin	
+E	botolilum	botulinum	
+E	bronchioral	bronchiolar	
+E	bronchopulmonory	bronchopulmonary	
+E	calaitonin	calcitonin	
+E	catheterlization	catheterization	
+E	ccircle	circle	
+E	cemmunication	communication	
+E	cervica	cervical	
+E	cholestered	cholesterol	
+E	chyuria	chyluria	
+E	closuer	closure	
+E	compatment	compartment	
+E	concomitent	concomitant	
+E	conjuctival	conjunctival	
 E	conjunctive	conjunctival	官方寫 Conjunctive flap，應為 conjunctival
-E	conjuntiva	conjunctiva	官方英文拼字錯誤
-E	controled	controlled	官方英文拼字錯誤
-E	creatin	creatine	舊拼法
-E	curretage	curettage	官方英文拼字錯誤
-E	cutanous	cutaneous	官方英文拼字錯誤
-E	cytomegalo	cytomegalovirus	官方拆成 Cytomegalo virus
-E	debriment	debridement	官方英文拼字錯誤
-E	diaphragmentic	diaphragmatic	官方英文拼字錯誤
-E	differntiation	differentiation	官方英文拼字錯誤
-E	diphtherise	diphtheriae	官方英文拼字錯誤
-E	dressig	dressing	官方英文拼字錯誤
-E	electri	electric	官方英文拼字錯誤
-E	ellbow	elbow	官方英文拼字錯誤
-E	embeded	embedded	官方英文拼字錯誤
-E	emergences	emergency	官方英文拼字錯誤
-E	erythromatosus	erythematosus	官方英文拼字錯誤
-E	exaluation	evaluation	官方英文拼字錯誤
-E	extration	extraction	官方英文拼字錯誤
-E	extrophy	exstrophy	官方英文拼字錯誤
-E	extrusuon	extrusion	官方英文拼字錯誤
-E	femorl	femoral	官方英文拼字錯誤
-E	femural	femoral	官方英文拼字錯誤
-E	fixaction	fixation	官方英文拼字錯誤
-E	gastroclic	gastrocolic	官方英文拼字錯誤
-E	globubin	globulin	官方英文拼字錯誤
-E	hameophilus	haemophilus hemophilus	官方英文拼字錯誤
-E	harmann	hartmann	官方英文拼字錯誤
-E	hematocrite	hematocrit	官方英文拼字錯誤
-E	hemoagglutinin	hemagglutinin	異體拼法
-E	hemosatsis	hemostasis	官方英文拼字錯誤
-E	hormon	hormone	官方英文拼字錯誤
-E	hydroxbutyric	hydroxybutyric	官方英文拼字錯誤
-E	ileasl	ileal	官方英文拼字錯誤
-E	ilelal	ileal	官方英文拼字錯誤
-E	immunodifusion	immunodiffusion	官方英文拼字錯誤
-E	inbubation	intubation	官方英文拼字錯誤
-E	incerase	increase	官方英文拼字錯誤
-E	interstital	interstitial	官方英文拼字錯誤
-E	intral	intralesional	官方寫 intral-lesional
-E	jujunostomy	jejunostomy	官方英文拼字錯誤
-E	larvage	lavage	官方英文拼字錯誤
-E	larynageal	laryngeal	官方英文拼字錯誤
-E	leucocyte	leukocyte	英式拼法
-E	localigation	localization	官方英文拼字錯誤
-E	loundness	loudness	官方英文拼字錯誤
-E	lumber	lumbar	官方英文拼字錯誤
-E	lymphadectomy	lymphadenectomy	官方英文拼字錯誤
-E	lymphoedema	lymphedema	英式拼法
+E	conjuntiva	conjunctiva	
+E	controled	controlled	
+E	curretage	curettage	
+E	cutanous	cutaneous	
+E	debriment	debridement	
+E	diaphragmentic	diaphragmatic	
+E	differntiation	differentiation	
+E	diphtherise	diphtheriae	
+E	dressig	dressing	
+E	electri	electric	
+E	ellbow	elbow	
+E	embeded	embedded	
+E	emergences	emergency	
+E	erythromatosus	erythematosus	
+E	exaluation	evaluation	
+E	extration	extraction	
+E	extrophy	exstrophy	
+E	extrusuon	extrusion	
+E	femorl	femoral	
+E	femural	femoral	
+E	fixaction	fixation	
+E	gastroclic	gastrocolic	
+E	globubin	globulin	
+E	hameophilus	haemophilus	
+E	harmann	hartmann	
+E	hematocrite	hematocrit	
+E	hemosatsis	hemostasis	
+E	hormon	hormone	
+E	hydroxbutyric	hydroxybutyric	
+E	ileasl	ileal	
+E	ilelal	ileal	
+E	immunodifusion	immunodiffusion	
+E	inbubation	intubation	
+E	incerase	increase	
+E	interstital	interstitial	
+E	jujunostomy	jejunostomy	
+E	larvage	lavage	
+E	larynageal	laryngeal	
+E	localigation	localization	
+E	loundness	loudness	
+E	lumber	lumbar	
+E	lymphadectomy	lymphadenectomy	
 E	lymphonode	lymph node	官方寫 lymphonode
-E	malignamt	malignant	官方英文拼字錯誤
-E	menbrane	membrane	官方英文拼字錯誤
-E	molybdenium	molybdenum	官方英文拼字錯誤
-E	monometric	manometric manometry	官方英文拼字錯誤
-E	mortor	motor	官方英文拼字錯誤
-E	mutiple	multiple	官方英文拼字錯誤
-E	nasopharyngenal	nasopharyngeal	官方英文拼字錯誤
-E	nutrophil	neutrophil	官方英文拼字錯誤
-E	occusion	occlusion	官方英文拼字錯誤
-E	osteochrondral	osteochondral	官方英文拼字錯誤
-E	pancrea	pancreas	官方英文拼字錯誤
-E	papanicolaous	papanicolaou	官方英文拼字錯誤
-E	partital	partial	官方英文拼字錯誤
-E	pavovirus	parvovirus	官方英文拼字錯誤
-E	perinueum	perineum	官方英文拼字錯誤
-E	peritonitsis	peritonitis	官方英文拼字錯誤
-E	phoshpatase	phosphatase	官方英文拼字錯誤
-E	phosphoras	phosphorus	官方英文拼字錯誤
-E	pinwarm	pinworm	官方英文拼字錯誤
-E	plaseminogen	plasminogen	官方英文拼字錯誤
-E	platelat	platelet	官方英文拼字錯誤
+E	malignamt	malignant	
+E	menbrane	membrane	
+E	molybdenium	molybdenum	
+E	monometric	manometric	
+E	mortor	motor	
+E	mutiple	multiple	
+E	nasopharyngenal	nasopharyngeal	
+E	nutrophil	neutrophil	
+E	occusion	occlusion	
+E	osteochrondral	osteochondral	
+E	pancrea	pancreas	
+E	papanicolaous	papanicolaou	
+E	partital	partial	
+E	pavovirus	parvovirus	
+E	perinueum	perineum	
+E	peritonitsis	peritonitis	
+E	phoshpatase	phosphatase	
+E	phosphoras	phosphorus	
+E	pinwarm	pinworm	
+E	plaseminogen	plasminogen	
+E	platelat	platelet	
 E	positis	psoas	官方寫 myositis of positis（腰肌炎）
-E	progesteron	progesterone	官方英文拼字錯誤
-E	propanolol	propranolol	官方英文拼字錯誤
-E	prosthosis	prosthesis	官方英文拼字錯誤
-E	prothesis	prosthesis	官方英文拼字錯誤
-E	prothetic	prosthetic	官方英文拼字錯誤
-E	punchs	punch	官方英文拼字錯誤
-E	punture	puncture	官方英文拼字錯誤
-E	quantative	quantitative	官方英文拼字錯誤
-E	readinhg	reading	官方英文拼字錯誤
-E	recepter	receptor	官方英文拼字錯誤
-E	reconstrction	reconstruction	官方英文拼字錯誤
-E	responce	response	官方英文拼字錯誤
-E	retorperitoneal	retroperitoneal	官方英文拼字錯誤
-E	rhiorrhea	rhinorrhea	官方英文拼字錯誤
-E	roation	rotation	官方英文拼字錯誤
-E	romove	remove	官方英文拼字錯誤
-E	scalaneus	scalenus	官方英文拼字錯誤
-E	segemental	segmental	官方英文拼字錯誤
-E	segement	segment	官方英文拼字錯誤
-E	segements	segments	官方英文拼字錯誤
+E	progesteron	progesterone	
+E	propanolol	propranolol	
+E	prosthosis	prosthesis	
+E	prothesis	prosthesis	
+E	prothetic	prosthetic	
+E	punchs	punch	
+E	punture	puncture	
+E	quantative	quantitative	
+E	readinhg	reading	
+E	recepter	receptor	
+E	reconstrction	reconstruction	
+E	responce	response	
+E	retorperitoneal	retroperitoneal	
+E	rhiorrhea	rhinorrhea	
+E	roation	rotation	
+E	romove	remove	
+E	scalaneus	scalenus	
+E	segemental	segmental	
+E	segement	segment	
+E	segements	segments	
 E	sequestretomy	sequestrectomy	官方寫 Sequestretomy
-E	simpliex	simplex	官方英文拼字錯誤
-E	snaping	snapping	官方英文拼字錯誤
-E	spliting	splitting	官方英文拼字錯誤
-E	srugical	surgical	官方英文拼字錯誤
-E	stiches	stitches	官方英文拼字錯誤
-E	subcondylor	subcondylar	官方英文拼字錯誤
-E	thoacic	thoracic	官方英文拼字錯誤
-E	thorecoscopic	thoracoscopic	官方英文拼字錯誤
-E	totransplantation	autotransplantation	官方寫 au totransplantation
-E	traning	training	官方英文拼字錯誤
-E	tremography	tremor tremorography	官方寫 Tremography
-E	unilteral	unilateral	官方英文拼字錯誤
-E	uretrotomy	urethrotomy	官方英文拼字錯誤
+E	simpliex	simplex	
+E	snaping	snapping	
+E	spliting	splitting	
+E	srugical	surgical	
+E	stiches	stitches	
+E	subcondylor	subcondylar	
+E	thoacic	thoracic	
+E	thorecoscopic	thoracoscopic	
+E	traning	training	
+E	unilteral	unilateral	
+E	uretrotomy	urethrotomy	
 E	valgotomy	vagotomy	官方寫 valgotomy（胃迷走神經切斷）
-E	veinous	venous	官方英文拼字錯誤
-E	amoeba	ameba	英式拼法
-E	amoebic	amebic	英式拼法
+E	veinous	venous	
 E	bental	bentall	官方寫 Bental procedure
-C	64004C	肱骨 humerus tibia fibula pelvis osteomyelitis saucerization debridement sequestrectomy	官方英文欄只剩 "radius ulna humerus"（其餘被截斷）；中文「膝骨」應為「肱骨」（對照英文 humerus）
-C	52011C	clavicle clavicular	官方英文寫 Subclavian fixation，中文為鎖骨固定術；英文應為 clavicle fixation
+R	64072B	en	acromio-clavicle	acromioclavicular	官方寫 acromio-clavicle
+R	14048B	en	Cytomegalo virus	Cytomegalovirus	官方拆成 Cytomegalo virus
+R	79202B	en	Varico-celectomy	Varicocelectomy	官方寫 Varico-celectomy（精索靜脈瘤手術）
+R	39009C	en	intral-lesional	intralesional	官方寫 intral-lesional
+R	82013B	en	au totransplantation	autotransplantation	官方寫 au totransplantation（副甲狀腺自體移植）
+R	64004C	zh	膝骨	肱骨	官方中文「膝骨」應為「肱骨」（官方英文為 humerus）
+R	64004C	en	radius ulna humerus	Sequestrectomy or saucerization & debridement for osteomyelitis (including tibia, fibula, radius, ulna, humerus, pelvis)	官方英文欄被截斷，只剩 "radius ulna humerus"；改用舊版保存的完整英文名（並更正 Sequestretomy 錯字）
+R	52011C	en	Subclavian fixation	Clavicle fixation	官方英文寫 Subclavian fixation，中文為鎖骨固定術
+R	09001C	en	Cholestero1	Cholesterol	官方寫 Cholestero1（字母 l 被打成數字 1）
+S	bronchioral	bronchiole	另補的相關字
+S	creatin	creatine	舊拼法
+S	hameophilus	hemophilus	另補的相關字
+S	hemoagglutinin	hemagglutinin	異體拼法
+S	leucocyte	leukocyte	英式拼法
+S	lymphoedema	lymphedema	英式拼法
+S	monometric	manometry	另補的相關字
+S	tremography	tremor tremorography	官方寫 Tremography
+S	amoeba	ameba	英式拼法
+S	amoebic	amebic	英式拼法
 C	64136B	腕骨 carpal metacarpal 掌骨	官方中文「掌骨肌膜植入術」與英文 "carpal bone"（腕骨）不一致；兩種說法都查得到
 C	64123B	彈響髖 snapping hip	官方中文未提 snapping hip（英文有）

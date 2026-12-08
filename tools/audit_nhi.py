@@ -9,8 +9,9 @@ Prints, for human review (nothing is changed):
   2. Rows whose Chinese and English name DISAGREE about a body part (each names one the other lacks), per
      tools/nhi_bridge.tsv, not yet reviewed.
   3. Counts of rows with no / very short English, by section.
-Decide each candidate once: a real typo -> add an `E` line to tools/nhi_fixes.tsv; a conflict between the Chinese
-and English names -> add a `C` line; fine as is -> add the word (or `code:<CODE>`) to tools/nhi_audit_ignore.txt.
+Decide each candidate once: a clear typo -> add an `E` line (or `R` for a multi-word / one-code fix) to
+tools/nhi_fixes.tsv; a Chinese/English conflict you cannot resolve -> a `C` line (search only); fine as is -> add the
+word (or `code:<CODE>`) to tools/nhi_audit_ignore.txt.
 --all also lists candidates that were already reviewed."""
 import argparse, collections, json, os, re, sys
 
@@ -114,18 +115,18 @@ def main(argv=None):
     a = ap.parse_args(argv)
     rows = json.load(open(a.nhi, encoding="utf-8"))["rows"]
     ignore = load_ignore(os.path.join(HERE, "nhi_audit_ignore.txt"))
-    wfix, cfix = B.load_fixes(os.path.join(HERE, "nhi_fixes.tsv"))
+    fixes = B.load_fixes(os.path.join(HERE, "nhi_fixes.tsv"))
     bridge = B.load_bridge(os.path.join(HERE, "nhi_bridge.tsv"))
     enrich = B.load_enrich(os.path.join(HERE, "nhi_enrich.tsv"))
 
     cands = typo_candidates(rows, ROOT)
-    new = [c for c in cands if c[0] not in wfix and c[0] not in ignore]
-    print("1. English typo candidates: %d total, %d handled (nhi_fixes.tsv) or reviewed (nhi_audit_ignore.txt), %d NEW"
+    new = [c for c in cands if c[0] not in fixes["E"] and c[0] not in fixes["S"] and c[0] not in ignore]
+    print("1. English typo candidates in the displayed names (already-corrected typos no longer appear): %d total, %d reviewed (nhi_fixes.tsv / nhi_audit_ignore.txt), %d NEW"
           % (len(cands), len(cands) - len(new), len(new)))
     for w, c, g, codes in (cands if a.all else new):
         print("   %-22s rows=%d  maybe: %-34s %s" % (w, c, ",".join(g), ",".join(codes)))
     dis = disagreements(rows, enrich, bridge)
-    newd = [d for d in dis if d[0] not in cfix and ("code:" + d[0]) not in ignore]
+    newd = [d for d in dis if d[0] not in fixes["C"] and d[0] not in fixes["R"] and ("code:" + d[0]) not in ignore]
     print("2. Chinese/English body-part disagreements: %d total, %d NEW" % (len(dis), len(newd)))
     for d in (dis if a.all else newd):
         print("   %s  zh-only=%s en-only=%s | %s | %s" % d)

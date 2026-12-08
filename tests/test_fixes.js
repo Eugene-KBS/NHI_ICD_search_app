@@ -1,22 +1,30 @@
 'use strict';
-// Behaviour tests for the official-data fixes (fx): typos in the official English, zh<->en body-part bridge,
-// no abbreviation-tier hijack. Real data. usage: node tests/test_fixes.js
+// Behaviour tests for the fixes to the official data: typos corrected on screen (original kept in orig and still
+// searchable), zh<->en body-part bridge (fx), no abbreviation-tier hijack. Real data. usage: node tests/test_fixes.js
 const assert = require('assert');
 const { loadEngine } = require('./common.js');
-const { eng } = loadEngine();
+const { eng, MedSearch } = loadEngine();
 let pass = 0, fail = 0;
 const t = (name, fn) => { try { fn(); pass++; } catch (e) { fail++; console.error('FAIL ' + name + '\n  ' + e.message); } };
 const S = (q) => eng.search('nhi', q, { limit: 300 });
 const codes = (q, n) => S(q).rows.slice(0, n || 300).map(r => r.rec.code);
 const top = (q) => S(q).rows[0];
 
-t('64003C: correct spelling finds it, ranked with its siblings (official says Sequestretomy)', () => {
+t('64003C: correct spelling finds it, ranked with its siblings (the official file says Sequestretomy)', () => {
   const c = codes('sequestrectomy', 4);
   for (const k of ['64003C', '64004C', '64005B']) assert.ok(c.includes(k), k + ' in top 4: ' + c);
   assert.ok(codes('sequestrectomy osteomyelitis').includes('64003C'));
 });
-t('64003C: the official (misspelled) wording still works', () => assert.ok(codes('sequestretomy').includes('64003C')));
-t('64003C: displayed English stays verbatim', () => assert.ok(eng.get('nhi', '64003C').en.startsWith('Sequestretomy')));
+t('64003C: the official (misspelled) wording still finds it', () => assert.ok(codes('sequestretomy').includes('64003C')));
+t('64003C: screen shows the corrected English, the official wording is kept in orig', () => {
+  const r = eng.get('nhi', '64003C');
+  assert.ok(r.en.startsWith('Sequestrectomy'), r.en);
+  assert.ok(r.orig && r.orig.en.startsWith('Sequestretomy'), JSON.stringify(r.orig));
+});
+t('a corrected word is highlighted in the result (it is really in the displayed text now)', () => {
+  const row = S('sequestrectomy').rows.find(x => x.rec.code === '64003C');
+  assert.ok(/<mark>sequestrectomy<\/mark>/i.test(MedSearch.highlight(row.rec.en, row.terms)), MedSearch.highlight(row.rec.en, row.terms));
+});
 t('typo rows found by the correct spelling', () => {
   const cases = { 'stitches': '48025C', 'punch biopsy': '51002C', 'rotation flap': '62054B', 'lymphadenectomy': '64149B',
     'arthroplasty': '64186B', 'dressing': '51012C', 'debridement': '47073B', 'increase': '62016B', 'reconstruction': '80026B', 'acetabular': '61012C' };
@@ -38,9 +46,20 @@ t('no abbreviation-tier hijack by the truncated English of 64004C', () => {
     assert.ok(!(r.rec.code === '64004C' && r.via === 'abbr'), q + ' top1 is 64004C via abbr');
   }
 });
-t('fx never leaks into the displayed text and every fixed row still has its official zh/en', () => {
-  for (const code of ['64003C', '64004C', '52011C', '62054B']) { const r = eng.get('nhi', code); assert.ok(r.zh && r.en && !r.en.includes('sequestrectomy') || code !== '64003C'); }
-  assert.strictEqual(eng.get('nhi', '64004C').en, 'radius ulna humerus');
+t('64004C: screen shows 肱骨 and the full English name; official wording kept in orig', () => {
+  const r = eng.get('nhi', '64004C');
+  assert.ok(r.zh.includes('肱骨') && !r.zh.includes('膝骨'), r.zh);
+  assert.ok(/humerus/i.test(r.en) && /tibia/i.test(r.en) && r.en.startsWith('Sequestrectomy'), r.en);
+  assert.strictEqual(r.orig.en, 'radius ulna humerus'); assert.ok(r.orig.zh.includes('膝骨'));
+  assert.ok(codes('膝骨').includes('64004C'), 'the official wording 膝骨 still finds it');
+});
+t('contradiction we cannot resolve stays as published (64136B), both wordings searchable', () => {
+  const r = eng.get('nhi', '64136B');
+  assert.ok(r.zh.includes('掌骨') && /carpal bone/i.test(r.en) && !r.orig);
+});
+t('search-only terms never appear in the displayed text', () => {
+  for (const code of ['64136B', '64123B', '62054B']) assert.ok(!/彈響髖|腕骨/.test(eng.get('nhi', code).zh), code);
+  assert.ok(!/lymphedema/i.test(eng.get('nhi', '47091B').en), 'lymphoedema stays as published (British spelling, not a typo)');
 });
 console.log(`test_fixes: ${pass} passed${fail ? ', ' + fail + ' FAILED' : ''}`);
 process.exit(fail ? 1 : 0);

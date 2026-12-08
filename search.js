@@ -92,7 +92,7 @@
     const out = new Array(src.length);
     for (let i = 0; i < src.length; i++) {
       const r = src[i];
-      out[i] = { kind: 'nhi', code: String(r[0]), zh: r[1] || '', en: r[2] || '', points: (typeof r[3] === 'number' ? r[3] : (r[3] === '' || r[3] == null ? null : Number(r[3]))), note: r[4] || '', kw: r[5] || '', fx: r[6] || '' };
+      out[i] = { kind: 'nhi', code: String(r[0]), zh: r[1] || '', en: r[2] || '', points: (typeof r[3] === 'number' ? r[3] : (r[3] === '' || r[3] == null ? null : Number(r[3]))), note: r[4] || '', kw: r[5] || '', fx: r[6] || '', orig: r[7] || null };
     }
     return out;
   }
