@@ -1,0 +1,32 @@
+# 中英對照橋接表（骨骼與關節；每月自動更新重建 nhi.json 時套用，見 docs/DATA_FIXES.md）
+# 欄位以 TAB 分隔：概念 / 中文比對（正規式）/ 英文比對（正規式，小寫）/ 只有英文寫了時補的中文詞 / 只有中文寫了時補的英文詞
+# 規則：該筆的中文（官方中文名）與英文（官方英文名，或舊版英文名）有一邊寫了這個部位、另一邊沒有，就把另一語言的詞補進搜尋。
+# 補的詞只供搜尋、不顯示。比對式要保守：寧可漏補，不要誤補（例如 carpal 不能吃到 metacarpal 或 carpal tunnel）。
+humerus	肱骨	\bhumer(us|al)\b	肱骨	humerus
+radius	橈骨	\bradius\b	橈骨	radius
+ulna	尺骨	\bulna(r)?\b	尺骨	ulna
+tibia	脛骨	\btibia(l)?\b	脛骨	tibia
+fibula	腓骨	\bfibula(r)?\b	腓骨	fibula
+femur	股骨	\bfemur\b	股骨	femur
+patella	髕骨|膝蓋骨	\bpatell	髕骨 膝蓋骨	patella
+carpal	腕骨	\bcarpal(?! tunnel)	腕骨	carpal
+metacarpal	掌骨	\bmetacarpal	掌骨	metacarpal
+phalanx	指骨|趾骨	\bphalan	指骨 趾骨	phalanx phalanges
+metatarsal	蹠骨|跖骨	\bmetatarsal	蹠骨 跖骨	metatarsal
+rib	肋骨	\bribs?\b	肋骨	rib
+clavicle	鎖骨	\bclavic(le|ular)\b	鎖骨	clavicle
+scapula	肩胛|肩岬	\bscapul	肩胛骨	scapula
+pelvis	骨盤|骨盆	\bpelvi(s|c)\b	骨盆 骨盤	pelvis
+spine	脊椎|脊柱	\bspin(e|al)\b|\bvertebr	脊椎 脊柱	spine vertebra
+mandible	下顎	\bmandib	下顎	mandible
+maxilla	上顎	\bmaxill	上顎	maxilla
+skull	顱骨|頭骨	\bskull\b|\bcrani(al|um)\b	顱骨 頭骨	skull cranial
+calcaneus	跟骨	\bcalcane	跟骨	calcaneus
+talus	距骨	\btalus\b|\btalar\b	距骨	talus
+scaphoid	舟狀骨	\bscaphoid	舟狀骨	scaphoid
+shoulder	肩	\bshoulder	肩	shoulder
+elbow	肘	\belbow	肘	elbow
+wrist	腕	\bwrist	腕	wrist
+hip	髖	\bhip\b	髖	hip
+knee	膝(?![蓋骨])	\bknee	膝	knee
+ankle	踝	\bankle	踝	ankle

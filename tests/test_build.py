@@ -6,7 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build_nhi as B  # noqa: E402
 
-OFFICIAL = "/home/claude/dl_nhi_official/nhi_official.csv"
+OFFICIAL = os.environ.get("NHI_OFFICIAL_CSV", "/home/claude/dl_nhi_official/nhi_official.csv")
 fails = []
 
 
@@ -20,8 +20,10 @@ doc = json.load(open(os.path.join(ROOT, "nhi.json"), encoding="utf-8"))
 rows = doc["rows"]
 codes = [r[0] for r in rows]
 check("nhi.json header", doc["v"] == 2 and doc["count"] == len(rows) and re.fullmatch(r"\d{4}-\d\d-\d\d", doc["date"]))
-check("nhi.json row schema", all(len(r) == 6 and isinstance(r[3], (int, float)) and not isinstance(r[3], bool)
-                                 and all(isinstance(r[i], str) for i in (0, 1, 2, 4, 5)) for r in rows))
+check("nhi.json row schema (6 elements, optional 7th = fx)", all(len(r) in (6, 7) and isinstance(r[3], (int, float)) and not isinstance(r[3], bool)
+                                 and all(isinstance(r[i], str) for i in (0, 1, 2, 4, 5)) and (len(r) == 6 or (isinstance(r[6], str) and r[6])) for r in rows))
+check("fx is lowercase, space separated, no duplicates", all(r[6] == r[6].lower() and r[6] == " ".join(r[6].split()) and len(r[6].split()) == len(set(r[6].split()))
+                                                              for r in rows if len(r) > 6))
 check("nhi.json sorted + unique", codes == sorted(set(codes)))
 check("kw is lowercase, space separated", all(r[5] == r[5].lower() and r[5] == " ".join(r[5].split()) for r in rows))
 check("whitespace collapsed in zh/en/note", all(r[i] == " ".join(r[i].split()) for r in rows for i in (1, 2, 4)))
@@ -50,7 +52,7 @@ else:
 index = {r[0]: r for r in rows}
 def searchable(code, tok):
     r = index[code]
-    words = B.en_words(r[2]) | set(re.findall(r"[a-z0-9]+", B.norm(r[1]))) | set(r[5].split())
+    words = B.en_words(r[2]) | set(re.findall(r"[a-z0-9]+", B.norm(r[1]))) | set(r[5].split()) | set((r[6] if len(r) > 6 else "").split())
     return tok in words
 check("62007C has ftsg", searchable("62007C", "ftsg"))
 check("62014C has stsg", searchable("62014C", "stsg"))
@@ -100,6 +102,47 @@ check("gate: > 15% codes disappearing refused, file untouched", rc != 0 and open
 changed = HEAD + "\n".join("%05dB,%d,20210301,29101231,en,zh,note" % (i, 100 + i + (7 if i % 2 else 0)) for i in range(5200)) + "\n" + "\n".join(must) + "\n"
 rc, _, err = run_build(changed, out=prev, today="2026-12-01")
 check("gate: > 30% points changing refused, file untouched", rc != 0 and open(prev, "rb").read() == before, err)
+
+# ---- search-only fixes (fx): tools/nhi_fixes.tsv + tools/nhi_bridge.tsv ----------------------------------
+TOOLS = os.path.dirname(B.__file__)
+fixes = B.load_fixes(os.path.join(TOOLS, "nhi_fixes.tsv"))
+bridge = B.load_bridge(os.path.join(TOOLS, "nhi_bridge.tsv"))
+fxof = {r[0]: (r[6].split() if len(r) > 6 else []) for r in rows}
+check("fixes: every per-code rule points at a code in nhi.json", all(c in index for c in fixes[1]), [c for c in fixes[1] if c not in index])
+stale = [w for w in fixes[0] if not any(w in re.findall(r"[a-z]+", B.norm(r[2])) for r in rows)]
+if stale:
+    print("NOTICE: typo rules no longer matching any row (official may have fixed them): %s" % " ".join(stale))
+bad = []
+for r in rows:
+    for w in re.findall(r"[a-z]+", B.norm(r[2])):
+        if w in fixes[0]:
+            for t in fixes[0][w][0]:
+                if t not in fxof[r[0]] and t not in re.findall(r"[a-z]+", B.norm(r[2])):
+                    bad.append((r[0], w, t))
+check("every typo rule is applied to every row that has the typo", not bad, bad[:5])
+check("64003C: English shows the official spelling, search also knows sequestrectomy",
+      "Sequestretomy" in index["64003C"][2] and "sequestrectomy" in fxof["64003C"])
+check("64004C: 肱骨 added; the abbreviation field no longer holds plain English words",
+      "肱骨" in fxof["64004C"] and "knee" not in fxof["64004C"] and not (set(index["64004C"][5].split()) & {"debridement", "pelvis", "tibia", "fibula", "osteomyelitis"}))
+check("52011C: clavicle added (official English says Subclavian)", "clavicle" in fxof["52011C"])
+check("typo rule words are lowercase single words; targets non-empty", all(re.fullmatch(r"[a-z]+", w) and v[0] for w, v in fixes[0].items()))
+
+def fxrow(zh, en, code="99999B"):
+    kw, extra = B.keywords(code, zh, en, ("", ""))
+    return B.fixes_for(code, zh, en, "", kw, fixes, bridge, extra).split()
+check("bridge: English-only humerus -> 肱骨", "肱骨" in fxrow("骨折復位術", "Reduction of humerus fracture"))
+check("bridge: Chinese-only 肱骨 -> humerus", "humerus" in fxrow("肱骨骨折復位術", "Reduction of arm fracture"))
+check("bridge: both sides agree -> nothing added", fxrow("肱骨骨折復位術", "Reduction of humerus fracture") == [])
+check("bridge: metacarpal is not carpal", "腕骨" not in fxrow("骨折復位術", "Metacarpal fracture fixation") and "掌骨" in fxrow("骨折復位術", "Metacarpal fracture fixation"))
+check("bridge: carpal tunnel is not 腕骨", "腕骨" not in fxrow("腕隧道鬆解術", "Carpal tunnel release"))
+check("bridge: 膝蓋骨 / 膝骨 do not add knee", "knee" not in fxrow("膝蓋骨骨折", "Patella fracture") and "knee" not in fxrow("膝骨", ""))
+rc, dst, err = run_build(fake(5200, must + ["64003C,10,20210301,29101231,Sequestretomy test,骨髓炎測試,"]))
+if rc == 0:
+    built = {r[0]: r for r in json.load(open(dst, encoding="utf-8"))["rows"]}
+    r = built["64003C"]
+    check("pipeline output: fx has the correction, English stays verbatim", len(r) == 7 and "sequestrectomy" in r[6].split() and r[2] == "Sequestretomy test" and r[1] == "骨髓炎測試", r)
+else:
+    check("pipeline build with fixes", False, err)
 
 # icd_alias.txt format
 icd = {}

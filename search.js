@@ -92,7 +92,7 @@
     const out = new Array(src.length);
     for (let i = 0; i < src.length; i++) {
       const r = src[i];
-      out[i] = { kind: 'nhi', code: String(r[0]), zh: r[1] || '', en: r[2] || '', points: (typeof r[3] === 'number' ? r[3] : (r[3] === '' || r[3] == null ? null : Number(r[3]))), note: r[4] || '', kw: r[5] || '' };
+      out[i] = { kind: 'nhi', code: String(r[0]), zh: r[1] || '', en: r[2] || '', points: (typeof r[3] === 'number' ? r[3] : (r[3] === '' || r[3] == null ? null : Number(r[3]))), note: r[4] || '', kw: r[5] || '', fx: r[6] || '' };
     }
     return out;
   }
@@ -270,6 +270,15 @@
       const push = w => { const id = wid(w); for (let k = start; k < PW.n; k++) if (PW.a[k] === id) return; PW.push(id); PR.push(i); };
       for (let k = 0; k < words.length; k++) push(words[k]);
       for (let k = 0; k < ex.length; k++) push(ex[k]);
+      // fx (NHI row element 7, optional): search-only terms - typo corrections and zh<->en body-part bridge
+      // (tools/nhi_fixes.tsv, tools/nhi_bridge.tsv; docs/DATA_FIXES.md). Indexed like ordinary words of the row
+      // (same weight, vocabulary, fuzzy, lexicon), never displayed, never part of the abbreviation tier.
+      if (kind === 'nhi' && r.fx) {
+        const fxn = norm(r.fx), exf = [];
+        for (const w of enWords(fxn, exf).concat(exf)) push(w);
+        const cjf = fxn.match(/[㐀-䶿一-鿿]+/g);
+        if (cjf) z += ' ' + cjf.join(' ');
+      }
       if (kind === 'icd') {
         if (z.indexOf('未明示側性') >= 0) S.unsp[i] = 1;     // E1: only the laterality-unspecified variants are penalised
         if (encAt > 0) { const e = en.charAt(encAt + 2); S.enc[i] = e === 'i' ? ENC_PEN.A : e === 's' && en.charAt(encAt + 3) === 'u' ? ENC_PEN.D : ENC_PEN.S; }

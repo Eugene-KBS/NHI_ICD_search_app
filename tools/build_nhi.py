@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build nhi.json from the official NHI fee-schedule CSV + tools/nhi_enrich.tsv (stdlib only).
+"""Build nhi.json from the official NHI fee-schedule CSV + tools/nhi_enrich.tsv + tools/nhi_fixes.tsv + tools/nhi_bridge.tsv (stdlib only).
 Usage: python3 tools/build_nhi.py [--fetch | --csv PATH] [--out nhi.json] [--today YYYY-MM-DD]
 Exit code 1 (and nhi.json untouched) when a safety gate fails."""
 import argparse, csv, datetime, io, json, os, re, ssl, sys, unicodedata, urllib.request
@@ -99,20 +99,24 @@ def split_desc(desc):
 
 
 def keywords(code, zh, en, old):
+    """-> (kw, extra). kw = abbreviations + old Chinese words (lower-weight field; whole-query hits use the
+    abbreviation tier). extra = old English words missing from the official English: kept searchable (nothing
+    from v1 is lost) but as ordinary-weight fx words, so a row whose official English is truncated (e.g. 64004C)
+    does not jump to rank 1 for every plain word of its old name."""
     ozh, oen = old
     ntxt_zh, words = norm(zh), en_words(en)
-    kw = set()
+    kw, extra = set(), set()
     plain = set(re.findall(r"[a-z0-9]+", norm(en)))
     for a in abbreviations(oen) | abbreviations(en):
         if a not in plain:  # e.g. S.T.S.G -> stsg
             kw.add(a)
     for w in en_words(oen) - words:
         if len(w) >= 2 and w not in STOP:
-            kw.add(w)
+            (kw if w in kw or w in {x for x in abbreviations(oen) | abbreviations(en)} else extra).add(w)
     for run in re.findall(r"[㐀-鿿]+", norm(ozh)):
         if run not in ntxt_zh:
             kw.add(run)
-    return " ".join(sorted(kw))
+    return " ".join(sorted(kw)), sorted(extra - kw)
 
 
 def load_enrich(path):
@@ -123,6 +127,84 @@ def load_enrich(path):
             if len(p) == 3:
                 d[p[0]] = (p[1], p[2])
     return d
+
+
+# ---- search-only fixes (fx): typo/variant corrections + zh<->en body-part bridge ----------
+def load_fixes(path):
+    """tools/nhi_fixes.tsv -> ({wrong_word: (add_terms, note)}, {code: (add_terms, note)}). Missing file -> empty."""
+    words, codes = {}, {}
+    if not path or not os.path.exists(path):
+        return words, codes
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip() or line.startswith("#"):
+                continue
+            p = line.rstrip("\n").split("\t")
+            if len(p) < 3:
+                raise GateError("bad fixes line: %r" % line[:60])
+            kind, key, val = p[0], p[1], p[2]
+            note = p[3] if len(p) > 3 else ""
+            if kind == "E":
+                if not re.fullmatch(r"[a-z]+", key):
+                    raise GateError("fixes: E key must be one lowercase word: %r" % key)
+                words[key] = (val.split(), note)
+            elif kind == "C":
+                codes[key] = (val.split(), note)
+            else:
+                raise GateError("fixes: unknown type %r" % kind)
+    return words, codes
+
+
+def load_bridge(path):
+    """tools/nhi_bridge.tsv -> [(concept, zh_re, en_re, zh_terms, en_terms)]. Missing file -> []."""
+    out = []
+    if not path or not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip() or line.startswith("#"):
+                continue
+            p = line.rstrip("\n").split("\t")
+            if len(p) != 5:
+                raise GateError("bad bridge line: %r" % line[:60])
+            out.append((p[0], re.compile(p[1]), re.compile(p[2]), p[3].split(), p[4].split()))
+    return out
+
+
+def fixes_for(code, zh, en, old_en, kw, fixes, bridge, pre=()):
+    """Search-only extra terms for one row, as a space-joined string ('' when none).
+    Displayed zh/en are never touched. Terms already present in the row's own zh/en/kw are skipped."""
+    wfix, cfix = fixes
+    nzh, nen = norm(zh), norm(en)
+    have = set(re.findall(r"[a-z0-9]+", nen))  # words the official English already has (kw words do NOT count:
+    add = []                                   # kw is the lower-weight abbreviation field, fx is the normal-weight one)
+
+    def put(terms):
+        for t in terms:
+            t = norm(t)
+            if t in add:
+                continue
+            if re.fullmatch(r"[a-z0-9]+", t):
+                if t in have:
+                    continue
+            elif t in nzh:
+                continue
+            add.append(t)
+
+    put(pre)                                      # old English words missing from the official English
+    for w in re.findall(r"[a-z]+", nen):          # typo / variant spelling -> correct spelling
+        if w in wfix:
+            put(wfix[w][0])
+    if code in cfix:
+        put(cfix[code][0])
+    en_all = nen + " " + norm(old_en)               # official English + the old hand-curated English
+    for _concept, zh_re, en_re, zh_terms, en_terms in bridge:
+        z_has, e_has = bool(zh_re.search(nzh)), bool(en_re.search(en_all))
+        if z_has and not e_has:
+            put(en_terms)
+        elif e_has and not z_has:
+            put(zh_terms)
+    return " ".join(add)
 
 
 # ---- gates + build ---------------------------------------------------------
@@ -142,14 +224,21 @@ def check_gates(off, prev_points):
             raise GateError("%d of %d point values changed (> 30%%)" % (len(changed), len(common)))
 
 
-def build(raw, today, enrich, prev_points=None):
+def build(raw, today, enrich, prev_points=None, fixes=None, bridge=None):
     off = read_official(raw, today)
     check_gates(off, prev_points)
+    fixes = fixes or ({}, {})
+    bridge = bridge or []
     rows = []
     for c, (zh, en, pts, note) in sorted(off.items()):
         old = enrich.get(c, ("", ""))
         en = en or old[1]  # official English name blank -> keep the hand-curated one from the old data
-        rows.append([c, zh, en, pts, note, keywords(c, zh, en, old)])
+        kw, extra = keywords(c, zh, en, old)
+        row = [c, zh, en, pts, note, kw]
+        fx = fixes_for(c, zh, en, old[1], kw, fixes, bridge, extra)
+        if fx:
+            row.append(fx)  # 7th element, optional: search-only terms (docs/DATA_FIXES.md)
+        rows.append(row)
     doc = {"v": 2, "date": today, "source": SOURCE, "count": len(rows), "rows": rows}
     return doc, off
 
@@ -185,6 +274,8 @@ def main(argv=None):
     ap.add_argument("--csv", help="use a local CSV instead of downloading")
     ap.add_argument("--out", default="nhi.json")
     ap.add_argument("--enrich", default=os.path.join(HERE, "nhi_enrich.tsv"))
+    ap.add_argument("--fixes", default=os.path.join(HERE, "nhi_fixes.tsv"))
+    ap.add_argument("--bridge", default=os.path.join(HERE, "nhi_bridge.tsv"))
     ap.add_argument("--today", default=datetime.date.today().isoformat(), help="YYYY-MM-DD (tests)")
     a = ap.parse_args(argv)
     try:
@@ -196,7 +287,8 @@ def main(argv=None):
         else:
             ap.error("give --fetch or --csv PATH")
         prev = load_prev(a.out)
-        doc, off = build(raw, a.today, load_enrich(a.enrich), prev)
+        fixes, bridge = load_fixes(a.fixes), load_bridge(a.bridge)
+        doc, off = build(raw, a.today, load_enrich(a.enrich), prev, fixes, bridge)
     except (GateError, UnicodeDecodeError) as e:
         print("GATE FAILED: %s -- %s left untouched" % (e, a.out), file=sys.stderr)
         return 1
@@ -204,6 +296,11 @@ def main(argv=None):
         print("ERROR: %s" % e, file=sys.stderr)
         return 1
     report(off, prev)
+    nfx = sum(1 for r in doc["rows"] if len(r) > 6)
+    missing = sorted(c for c in fixes[1] if c not in off)
+    print("search-only fixes: %d rows have fx (%d typo rules, %d per-code rules, %d bridge concepts)" % (nfx, len(fixes[0]), len(fixes[1]), len(bridge)))
+    if missing:
+        print("  WARNING: per-code fixes for codes no longer in the official file: %s" % " ".join(missing))
     tmp = a.out + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
