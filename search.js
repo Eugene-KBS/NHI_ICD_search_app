@@ -22,6 +22,7 @@
     text: 700, partial: 300,                                // all-tokens text tier / partial fallback base
     exactWord: 250, zhSubstr: 500,                          // whole query is one exact word / substring of zh
     qExact: 60, qPrefix: 40, qLex: 35, qLexG: 58, qAlias: 30, qChunk: 25, qFuzzy: 15, // per-token quality
+    qMorphI: 55, qMorphA: 48, qMorphV: 42,                  // word forms: plural/spelling (same word) > adjective<->noun > verb<->noun (all below the typed word)
     qFirst: 12,                                             // E9: first target of an ordered one-way entry (official wording)
     qJoin: 10,                                              // E6: literal joined form (le fort -> lefort) above plain exact
     prefer: 250,                                            // E4: flat record bonus for a match through a preferred target
@@ -225,6 +226,67 @@
     // userMode 'u': exact + any prefix; 'x': lexicon (prefix only when >= 5 chars, else plural); 'f': exact only
     const pm = userMode === 'u' ? 1 : userMode === 'f' ? 0 : (w.length >= 5 ? 1 : 2);
     return { t: 'w', s: w, qe, qp, pm };
+  }
+
+  // ---------------------------------------------------------------- morphology (word forms, spelling variants)
+  // morphForms(w) -> [{w, k}]: candidate words for the lower-case Latin word w, NOT yet checked against the data.
+  // k = 'i' plural/singular and British/American spelling (the same word), 'a' adjective <-> noun (humeral <-> humerus,
+  // mandibular <-> mandible, cervical <-> cervix), 'v' verb <-> noun (amputated <-> amputation, excised <-> excision).
+  // The engine keeps only candidates that exist in the data and weights them below the typed word (docs/SEARCH.md).
+  const SPELL_PAIRS = [['edema', 'oedema'], ['esophag', 'oesophag'], ['fetus', 'foetus'], ['fetal', 'foetal'], ['diarrhea', 'diarrhoea'],
+    ['hemo', 'haemo'], ['hema', 'haema'], ['emia', 'aemia'], ['hemorrh', 'haemorrh'], ['pedic', 'paedic'], ['pediat', 'paediat'],
+    ['tumor', 'tumour'], ['color', 'colour'], ['sulf', 'sulph'], ['ization', 'isation'], ['ize', 'ise'], ['yze', 'yse'],
+    ['leukocyt', 'leucocyt'], ['gynec', 'gynaec'], ['anesth', 'anaesth'], ['ameb', 'amoeb'], ['estr', 'oestr'],
+    ['cesarean', 'caesarean'], ['ischem', 'ischaem'], ['orthopedic', 'orthopaedic'], ['ph', 'f']];
+  const ADJ_SUF = ['ical', 'ular', 'atic', 'otic', 'etic', 'ytic', 'ian', 'ial', 'eal', 'ary', 'ory', 'ar', 'al', 'ic', 'ous'];
+  const NOUN_SUF = ['osis', 'ysis', 'ism', 'ery', 'ium', 'ius', 'us', 'um', 'ia', 'ix', 'ex', 'is', 'es', 'le', 'a', 'e', 'y', 'on', 'en', ''];
+  const VERB_IN = ['ications', 'ication', 'ations', 'ation', 'ating', 'ated', 'ates', 'ate', 'itions', 'ition', 'ions', 'ion', 'ings', 'ing', 'ives', 'ive', 'ied', 'ies', 'ed', 'er', 'or', 'ment', ''];
+  const VERB_OUT = ['', 'e', 'ed', 'es', 's', 'ing', 'ion', 'ions', 'ation', 'ations', 'ated', 'ate', 'ive', 'ative', 'ication', 'ied', 'y', 'ment', 'or'];   // no 'ure': it would link fraction to fracture
+  function morphForms(w) {
+    const out = new Map();
+    const add = (c, k) => { if (c && c !== w && /^[a-z]+$/.test(c) && c.length >= 3) { const o = out.get(c); if (!o || (k === 'i') || (o === 'v' && k === 'a')) out.set(c, k); } };
+    // spelling variants first (each may then take the inflection / derivation steps)
+    const bases = [w];
+    for (const [a, b] of SPELL_PAIRS) {
+      if (w.indexOf(a) >= 0) { const c = w.split(a).join(b); if (bases.indexOf(c) < 0) bases.push(c); }
+      if (w.indexOf(b) >= 0) { const c = w.split(b).join(a); if (bases.indexOf(c) < 0) bases.push(c); }
+    }
+    for (const c of bases) if (c !== w) add(c, 'i');
+    for (const x of bases.slice(0, 4)) {
+      const L = x.length;
+      // inflection: plural -> singular, singular -> plural
+      if (/ies$/.test(x)) add(x.slice(0, -3) + 'y', 'i');
+      if (/(ch|sh|[sxz])es$/.test(x)) add(x.slice(0, -2), 'i');
+      if (/s$/.test(x) && !/(ss|us|is)$/.test(x)) add(x.slice(0, -1), 'i');
+      if (/ae$/.test(x)) add(x.slice(0, -1), 'i');
+      if (L >= 4 && /i$/.test(x)) add(x.slice(0, -1) + 'us', 'i');   // radii -> radius, nuclei -> nucleus
+      if (/ices$/.test(x)) { add(x.slice(0, -4) + 'ix', 'i'); add(x.slice(0, -4) + 'ex', 'i'); }
+      if (/anges$/.test(x)) add(x.slice(0, -5) + 'anx', 'i');
+      if (/a$/.test(x)) { add(x.slice(0, -1) + 'um', 'i'); add(x + 'e', 'i'); }
+      add(x + 's', 'i');
+      if (/(ch|sh|[sxz])$/.test(x)) add(x + 'es', 'i');
+      if (/[^aeiou]y$/.test(x)) add(x.slice(0, -1) + 'ies', 'i');
+      if (/us$/.test(x)) add(x.slice(0, -2) + 'i', 'i');
+      if (/um$/.test(x)) add(x.slice(0, -2) + 'a', 'i');
+      if (/[ie]x$/.test(x)) add(x.slice(0, -2) + 'ices', 'i');
+      if (/anx$/.test(x)) add(x.slice(0, -3) + 'anges', 'i');
+      // adjective <-> noun (same stem, different suffix; stem >= 4 letters)
+      for (const s1 of ADJ_SUF) if (L - s1.length >= 4 && x.endsWith(s1)) {
+        const st = x.slice(0, L - s1.length);
+        for (const n of NOUN_SUF) add(st + n, 'a');
+        for (const s2 of ADJ_SUF) if (s2 !== s1) add(st + s2, 'a');
+      }
+      for (const n1 of NOUN_SUF) if (L - n1.length >= 4 && x.endsWith(n1)) {
+        const st = x.slice(0, L - n1.length);
+        for (const s2 of ADJ_SUF) add(st + s2, 'a');
+      }
+      // verb <-> noun (stem >= 5 letters, so radiation does not become radi- / radius)
+      for (const s1 of VERB_IN) if (L - s1.length >= 5 && x.endsWith(s1)) {
+        const st = x.slice(0, L - s1.length);
+        for (const s2 of VERB_OUT) add(st + s2, 'v');
+      }
+    }
+    return Array.from(out, ([c, k]) => ({ w: c, k }));
   }
 
   // ---------------------------------------------------------------- index store
@@ -584,7 +646,7 @@
 
     // ---- fuzzy: Damerau-Levenshtein vs vocabulary + lexicon keys
     function fuzzyCands(S, w) {
-      const L = w.length, d = L >= 9 ? 2 : 1;
+      const L = w.length, d = L >= 8 ? 2 : 1;
       if (!S.byLen) {
         S.byLen = new Map();
         for (let i = 0; i < S.V.length; i++) { const l = S.V[i].length; let a = S.byLen.get(l); if (!a) { a = []; S.byLen.set(l, a); } a.push(i); }
@@ -606,6 +668,22 @@
       }
       out.sort((a, b) => a.dist - b.dist || b.df - a.df || (a.w < b.w ? -1 : 1));
       return out.slice(0, 3);
+    }
+
+    // morphology: candidates of morphForms(w) that exist in this store's vocabulary, strongest kind first
+    function morphCands(S, w) {
+      const cache = S.morphCache || (S.morphCache = new Map());
+      let r = cache.get(w);
+      if (r) return r;
+      r = [];
+      for (const m of morphForms(w)) {
+        const k = lowerBound(S.V, m.w);
+        if (S.V[k] === m.w) r.push({ w: m.w, q: m.k === 'i' ? W.qMorphI : m.k === 'a' ? W.qMorphA : W.qMorphV });
+      }
+      r.sort((a, b) => b.q - a.q || (a.w < b.w ? -1 : 1));
+      if (r.length > 12) r.length = 12;
+      cache.set(w, r);
+      return r;
     }
 
     // ---- fill one unit into q (a dense Uint8Array). Returns true when anything matched.
@@ -642,9 +720,17 @@
         } else h = fillAlt(S, le.alt, q);
         if (h && !firstLex) firstLex = le.src; lexHits += h;
       }
-      let any = litHits + lexHits > 0;
+      // morphology: other forms of the typed word that exist in the data (plural, adjective <-> noun, spelling)
+      let morphHits = 0, firstMorph = null; u.morph = [];
+      if (u.fuzzOk) {
+        for (const m of morphCands(S, u.words[0])) {
+          const h = fillAlt(S, { atoms: [mkWord(m.w, m.q, m.q, 'f')] }, q);
+          if (h) { u.morph.push(m.w); if (!firstMorph) firstMorph = m.w; morphHits += h; }
+        }
+      }
+      let any = litHits + lexHits + morphHits > 0;
       if (u.cjk && !any) any = chunkFill(S, u, q) > 0;
-      if (lexHits && !litHits && firstLex) notes.push({ type: 'syn', from: u.label, to: firstLex });
+      if (!litHits && (firstLex || firstMorph) && (lexHits || morphHits)) notes.push({ type: 'syn', from: u.label, to: firstLex || firstMorph });
       if (u.fuzzOk && (!any || forceFuzzy)) {
         const cands = fuzzyCands(S, u.words[0]);
         if (cands.length) {
@@ -680,6 +766,7 @@
         for (const e of u.exs) set.add(e);
         if (u.joined) set.add(u.joined);
         for (const f of u.fuzzy || []) set.add(f);
+        for (const m of u.morph || []) set.add(m);
       }
       return Array.from(set).filter(t => t && (CJK_RE.test(t) ? t.length >= 1 : t.length >= 2)).slice(0, 40);
     }
@@ -1044,5 +1131,5 @@
     return out + esc(text.slice(pos));
   }
 
-  return { createEngine, parseNhiJson, parseIcdTxt, parseAliasTxt, sectionOf, highlight, _norm: norm, _weights: W };
+  return { createEngine, parseNhiJson, parseIcdTxt, parseAliasTxt, sectionOf, highlight, _norm: norm, _weights: W, _morphForms: morphForms };
 });
