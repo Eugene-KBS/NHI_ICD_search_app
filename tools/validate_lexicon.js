@@ -59,7 +59,7 @@ dead.slice(0, 400).forEach(d => console.log('  DEAD ' + d));
 if (missing.length) { console.log('legacy SYN entries missing (they may be dead in current data): ' + missing.join('; ')); }
 problems.forEach(p => console.log('  PROBLEM ' + p));
 if (fix) {
-  fs.writeFileSync(lexPath, '{"v":1,\n"groups":[\n' + outGroups.map(g => JSON.stringify(g)).join(',\n') + '\n],\n"oneway":{\n' + Object.keys(outOne).sort().map(k => JSON.stringify(k) + ':' + JSON.stringify(outOne[k])).join(',\n') + '\n},\n"anatomy":' + JSON.stringify(lex.anatomy || []) + ',\n"prefer":' + JSON.stringify(outPrefer) + '}\n');
+  fs.writeFileSync(lexPath, '{"v":1,\n"groups":[\n' + outGroups.map(g => JSON.stringify(g)).join(',\n') + '\n],\n"oneway":{\n' + Object.keys(outOne).sort().map(k => JSON.stringify(k) + ':' + JSON.stringify(outOne[k])).join(',\n') + '\n},\n"anatomy":' + JSON.stringify(lex.anatomy || []) + ',\n"prefer":' + JSON.stringify(outPrefer) + (lex.favor ? ',\n"favor":' + JSON.stringify(lex.favor) : '') + (lex.region ? ',\n"region":' + JSON.stringify(lex.region) : '') + (lex.rewrite ? ',\n"rewrite":' + JSON.stringify(lex.rewrite) : '') + (lex.soft ? ',\n"soft":' + JSON.stringify(lex.soft) : '') + '}\n');
   console.log('rewrote ' + lexPath + ' (removed ' + dead.length + ' dead items)');
   process.exit(problems.length ? 1 : 0);
 }

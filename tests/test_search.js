@@ -245,5 +245,54 @@ t('E11 helper: codeOrder bench entries exist and pass', () => {
   const co = bench.filter(b => b.codeOrder); assert.ok(co.length >= 1);
   for (const b of co) assert.deepStrictEqual(codes(b.kind, b.q, b.codeOrder.length), b.codeOrder);
 });
+// ---- clinical phrases (2026-12-13): long dictated / typed diagnoses (docs/SEARCH.md "臨床句子")
+const top = (q, kind) => codes(kind || 'icd', q, 1)[0];
+const rankOf = (q, re, kind, n) => { const c = codes(kind || 'icd', q, n || 10); const i = c.findIndex(x => re.test(x)); return i < 0 ? 99 : i + 1; };
+t('negation: a word found only after "without" ranks below the record that has it', () => {
+  assert.strictEqual(top('asbestos'), 'J92.0');                       // "with presence of asbestos" before "without asbestos"
+  assert.strictEqual(top('contrast', 'nhi'), '33085B');               // MRI with contrast before without
+  assert.strictEqual(top('laceration with foreign body left index finger').slice(0, 6), 'S61.22');
+});
+t('favor: a plain "laceration" is the skin laceration (S*1.x), not a vessel / tendon row', () => {
+  assert.strictEqual(top('right thumb laceration'), 'S61.011A');
+  assert.strictEqual(top('left forearm laceration'), 'S51.812A');
+  assert.deepStrictEqual(require('../lexicon.json').prefer, { rupture: 'laceration', ruptured: 'laceration', 斷裂: '撕裂傷' }, 'SPEC 8.2 prefer untouched');
+});
+t('cleanup: sizes, history ("s/p ... at date", "post <procedure>") and purpose ("for ...") clauses', () => {
+  const r = S('icd', 'left forearm laceration 3 x 1 cm'); assert.strictEqual(r.rows[0].rec.code, 'S51.812A'); assert.ok(r.notes.some(n => n.type === 'trim'));
+  assert.ok(rankOf('right knee abscess s/p incision and drainage at 5/12', /^L02\.415/) <= 3);
+  assert.strictEqual(top('right axilla post excision abscess'), 'L02.411', 'the diagnosis after "post <procedure>" is kept');
+  assert.strictEqual(top('myositis for muscle biopsy'), 'M60.9');
+});
+t('partial: diagnosis words outrank site words; site-less codes are found', () => {
+  assert.strictEqual(top('left knee epidermoid cyst'), 'L72.0');
+  assert.strictEqual(top('right forearm necrotizing fasciitis'), 'M72.6');
+  assert.ok(rankOf('left heel dry gangrene', /^(I96|I70\.26)/) <= 3);
+  const r = S('icd', 'left knee epidermoid cyst'); const n = r.notes.find(x => x.type === 'partial');
+  assert.ok(n && n.topDropped.includes('knee') && !n.topDropped.includes('epidermoid cyst'), JSON.stringify(n));
+});
+t('compound: sites listed together share the diagnosis', () => {
+  assert.strictEqual(top('right wrist, forearm and elbow cellulitis'), 'L03.113');
+  assert.strictEqual(top('left knee, leg and foot cellulitis'), 'L03.116');
+});
+t('region: a finger also means hand / upper limb, but only when nothing names the finger', () => {
+  assert.strictEqual(top('left ring finger cellulitis'), 'L03.012');      // finger row, not "left upper limb"
+  assert.strictEqual(top('left ring finger ganglion cyst'), 'M67.442');   // ICD: Ganglion, finger -> hand
+  assert.strictEqual(top('left little finger nodular mass'), 'R22.32');
+});
+t('dictation, ordinals, tendon abbreviations', () => {
+  const r = S('icd', 'love index finger laceration'); assert.strictEqual(r.rows[0].rec.code, 'S61.211A'); assert.ok(r.notes.some(n => n.type === 'fix'));
+  assert.strictEqual(top('right 3rd finger laceration'), 'S61.212A');
+  assert.ok(/^S92\.5\d2/.test(top('left 4th toe fracture')), top('left 4th toe fracture'));
+  assert.strictEqual(top('fpl laceration right'), 'S66.021A');
+  assert.ok(/^S66\.32/.test(top('right edc-3 laceration')));
+});
+t('NHI: fee-schedule wording (脫位, 栓塞物, 血管整形) and procedures named by the diagnosis', () => {
+  assert.ok(['64067C', '64076C'].includes(top('膝關節脫臼', 'nhi')));
+  assert.ok(['33074B', '33115B'].includes(top('經皮血管成形', 'nhi')));
+  assert.ok(rankOf('栓子切除', /^6900[12]B/, 'nhi', 3) <= 3);
+  assert.strictEqual(top('compartment syndrome', 'nhi'), '64197C');
+  assert.ok(rankOf('femoral popliteal bypass', /^6904[123]B/, 'nhi', 3) <= 3);
+});
 console.log(fail ? `test_search: ${fail} FAILED, ${pass} passed` : `test_search: ${pass} tests passed`);
 process.exitCode = fail ? 1 : 0;

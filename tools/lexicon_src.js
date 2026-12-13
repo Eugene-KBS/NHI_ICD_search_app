@@ -599,15 +599,150 @@ O(['venous'], 'vein', '靜脈'); O(['neural'], 'nerve', '神經'); O(['vascular'
 O(['cranial'], 'skull', 'cranium', '顱骨'); O(['inguinal'], 'groin', '鼠蹊'); O(['oral'], 'mouth', '口');
 O(['surgical'], 'surgery', '手術'); O(['infectious'], 'infection', '感染'); O(['inflammatory'], 'inflammation', '發炎');
 
+// ------------------------------------------------------------ Eugene's real misses (app miss log, 2026-12-13)
+// Each line fixes a search he actually failed at; the evaluation set is kept privately (醫療碼搜尋/資料/評估/).
+O(['incomplete'], 'partial');                                   // "incomplete amputation" -> ICD "partial traumatic ... amputation"
+O(['nail pad', 'nail plate'], 'nail');                          // ICD "... with damage to nail"
+O(['nail bed', 'nailbed'], '甲床', 'nail');                     // NHI 64140C 甲床與手指重建術 (English: Reconstruction of nail)
+O(['palm'], 'hand');                                            // ICD nerve / tendon injuries "at wrist and hand level"
+
+// ------------------------------------------------------------ Eugene's own vocabulary (PRS Doctor diagnoses, 2026-12-13): words ICD never uses
+// Tendons -> the ICD wording (S66 at wrist/hand level, S56 at forearm level). The target words must all be present.
+// No broad 'tendon' target: it would rank short unrelated tendon codes (quadriceps, Achilles) above the specific ones.
+O(['fds', 'fdp', 'flexor digitorum superficialis', 'flexor digitorum profundus'], 'flexor finger');
+O(['fpl', 'flexor pollicis longus'], 'flexor thumb');
+O(['epl', 'epb', 'apl', 'extensor pollicis longus', 'extensor pollicis brevis', 'abductor pollicis longus'], 'extensor thumb');
+O(['edc', 'edm', 'eip', 'extensor digitorum communis', 'extensor digiti minimi', 'extensor indicis proprius'], 'extensor finger');
+O(['fcr', 'fcu', 'flexor carpi radialis', 'flexor carpi ulnaris'], 'other flexor');
+O(['ecrb', 'ecrl', 'ecu', 'extensor carpi radialis brevis', 'extensor carpi radialis longus', 'extensor carpi ulnaris'], 'other extensor');
+O(['sbrn', 'srn', 'superficial branch of radial nerve', 'superficial radial nerve'], 'radial nerve', '橈神經');
+O(['pipj'], 'proximal interphalangeal', 'interphalangeal', '指間關節'); O(['dipj'], 'distal interphalangeal', 'interphalangeal', '指間關節');
+O(['mcpj'], 'metacarpophalangeal'); O(['ipj'], 'interphalangeal', '指間關節');
+O(['cutting', 'cutting injury'], 'laceration', '撕裂傷');
+O(['degloving', 'degloving injury'], 'avulsion', 'open wound', '撕脫傷');
+O(['ishikawa', 'tamai'], 'amputation');                          // fingertip amputation level classifications
+O(['gustilo'], 'open fracture');                                 // Gustilo type -> ICD "initial encounter for open fracture type ..."
+O(['camptodactyly'], 'congenital deformity finger');             // Q68.1
+O(['syndactylism', 'syndactylysm'], 'syndactyly', '併指');
+O(['cabg'], 'aortocoronary bypass');                             // Z95.1 (sternal wound after CABG)
+O(['eac', 'external auditory canal'], 'external ear canal', '外耳道');
+O(['myxofibrosarcoma', 'liposarcoma', 'fibrosarcoma'], 'malignant neoplasm of connective and soft tissue');
+// fingers and toes by number ("right 5th finger", "4th toe") -> ICD names
+O(['1st finger', 'first finger'], 'thumb'); O(['2nd finger', 'second finger'], 'index finger'); O(['3rd finger', 'third finger'], 'middle finger');
+O(['4th finger', 'fourth finger'], 'ring finger'); O(['5th finger', 'fifth finger'], 'little finger');
+O(['1st toe', 'first toe'], 'great toe', 'toe');
+O(['2nd toe', '3rd toe', '4th toe', '5th toe', 'second toe', 'third toe', 'fourth toe', 'fifth toe', 'little toe'], 'lesser toe', 'toe');
+O(['both', 'both sides'], 'bilateral');
+O(['below knee'], 'lower leg');
+O(['tibiofibular', 'tibio fibular'], 'tibia', 'fibula');
+O(['occipital', 'occiput', 'parietal', 'parieto occipital', 'vertex'], 'scalp', '頭皮');
+O(['nodule', 'nodular mass', 'subcutaneous nodule'], 'localized swelling mass lump', '腫塊');
+O(['skin tumor', 'skin tumour', 'skin mass'], 'benign neoplasm of skin', 'neoplasm of unspecified behavior of bone soft tissue and skin');
+O(['subcutaneous tumor', 'subcutaneous mass', 'soft tissue tumor', 'soft tissue mass'], 'benign neoplasm of connective and other soft tissue', 'benign lipomatous neoplasm');
+O(['skin necrosis', 'necrotic skin', 'skin necrotic change', 'necrotic change', 'tissue necrosis', 'soft tissue necrosis', 'eschar', 'eschar formation'], 'gangrene not elsewhere classified', 'non-pressure chronic ulcer');   // I96 / L97 (no bare 'necrosis': frostbite T34 '... with tissue necrosis')
+O(['scar contracture', 'burn scar contracture', 'burn scar'], 'scar conditions and fibrosis of skin');                                        // L90.5
+O(['skin defect', 'soft tissue defect', 'skin and soft tissue defect', 'tissue defect', 'raw surface'], 'open wound');
+
+// ------------------------------------------------------------ dev-set review (PRS Doctor diagnoses, batches 1-3; 2026-12-13)
+// Batches 4-6 are the held-out test set: nothing below was written from them.
+O('1st', 'thumb'); O('2nd', 'index finger'); O('3rd', 'middle finger'); O('4th', 'ring finger'); O('5th', 'little finger');   // "3rd middle phalanx fracture"
+O(['full thickness', 'full-thickness'], 'third degree'); O(['partial thickness', 'partial-thickness'], 'second degree');          // burns (soft: dropped first for a non-burn "full thickness skin defect")
+O(['ehl', 'edl', 'extensor hallucis longus', 'extensor digitorum longus'], 'long extensor toe');                               // S96.1 / S86.1
+O(['fhl', 'fdl', 'flexor hallucis longus', 'flexor digitorum longus'], 'long flexor toe');                                     // S96.0
+O(['ehb', 'edb', 'extensor hallucis brevis', 'extensor digitorum brevis'], 'intrinsic ankle foot');                            // S96.2
+O(['tibialis anterior', 'anterior tibialis', 'tibialis anterior tendon', 'anterior tibialis tendon'], 'anterior muscle group'); // S86.2
+O(['peroneus longus', 'peroneus brevis', 'peroneal tendon', 'peroneal tendons'], 'peroneal muscle group');                     // S86.3
+O(['pyomyositis', 'infectious myositis', 'septic myositis'], 'infective myositis');                                            // M60.0
+O(['pyogenic flexor tenosynovitis', 'pyogenic tenosynovitis', 'suppurative tenosynovitis', 'septic tenosynovitis', 'infectious tenosynovitis', 'flexor tenosynovitis'], 'infective synovitis', 'abscess of tendon sheath');   // M65.1 / M65.0
+O(['laceration', 'lacerations'], 'laceration without foreign body');                                                            // prefer: skin laceration (S*1.x) before vessel / tendon rows
+O(['chin'], 'face', 'other part of head');
+O(['fibroepithelial polyp', 'skin tag', 'skin tags', 'acrochordon', 'soft fibroma'], 'other hypertrophic disorders of skin');  // L91.8
+O(['hepatoma', 'hcc', 'hepatocellular carcinoma'], 'liver cell carcinoma');                                                     // C22.0
+O(['pecoma', 'perivascular epithelioid cell tumor'], 'neoplasm of uncertain behavior of connective and other soft tissue');     // D48.1
+O(['port-a', 'port-a-cath', 'portacath', 'port cath', 'chemoport', 'chemo port'], 'vascular access device', 'cardiac and vascular devices');   // Z45.2 / T82.x
+O(['diabetic foot ulcer', 'diabetic foot', 'dm foot', 'dfu', 'diabetic ulcer'], 'diabetes mellitus with foot ulcer', 'non-pressure chronic ulcer');   // E1x.621 / L97
+O(['upper back', 'lower back', 'mid back'], 'back');
+O(['alt', 'anterolateral thigh'], 'thigh');                                                                                     // ALT flap donor site
+O(['verruca', 'verruca vulgaris', 'verruca plantaris', 'common wart'], 'viral wart');                                          // B07
+O(['ganglion cyst', 'ganglionic cyst'], 'ganglion');                                                                            // M67.4
+O(['epidermoid cyst', 'epidermal inclusion cyst', 'inclusion cyst', 'infundibular cyst'], 'epidermal cyst');                   // L72.0
+O(['crushing amputation', 'crush amputation', 'avulsion amputation'], 'amputation', 'crush');
+O(['near total amputation', 'near-total amputation', 'subtotal amputation', 'incomplete amputation'], 'partial amputation');
+O(['phalanx', 'phalangeal', 'phalanges'], 'transphalangeal'); O(['pipj', 'dipj', 'ipj'], 'transphalangeal');                   // amputation "at PIPJ level" = transphalangeal
+O(['metal debris', 'metallic debris', 'metal fragment', 'metal fragments', 'metallic foreign body'], 'retained metal fragments', 'residual foreign body in soft tissue');   // Z18.1 / M79.5
+O(['poor healing', 'poor wound healing', 'poor healing wound', 'wound poor healing', 'delayed healing', 'delayed wound healing', 'nonhealing', 'non-healing', 'dehiscence', 'wound dehiscence', 'wound breakdown'], 'disruption of wound');   // T81.3
+O(['flap site', 'alt flap site', 'free flap site', 'flap donor site', 'alt donor site', 'donor site', 'donor-site', 'graft site', 'op site', 'operation site', 'operative site', 'surgical site', 'surgical wound', 'op wound', 'operation wound'], 'postprocedural', 'following a procedure', 'operation wound');   // L76.3 / T81.4 / T81.3
+O(['flame burn', 'scald burn', 'scald', 'scalding', 'contact burn', 'thermal burn', 'thermal injury', 'contact thermal injury', 'friction burn', 'flash burn'], 'burn', '燒燙傷');
+O(['eac', 'external auditory canal'], 'auditory canal');                                                                        // Q16.1 "... auditory canal (external)"
+O(['temporal region', 'temple', 'temporal area'], 'face', 'other part of head');
+O(['pretibial', 'pre-tibial'], 'lower leg');
+O(['cleft primary palate', 'cleft of primary palate', 'primary palate cleft'], 'cleft lip');                                   // Q36
+// Chinese fee-schedule wording (NHI): 脫位 not 脫臼, 栓塞物 not 栓子, 血管整形 not 血管成形 (2026-12-13 lookups)
+G('脫位', '脫臼'); O(['栓子', '血栓栓子'], '栓塞物', '栓塞'); O(['血管成形', '血管成形術', '經皮血管成形', '經皮血管成形術', '氣球擴張術'], '血管整形');
+O(['血管縫合', '血管修復'], '血管修補', '動脈縫合'); O(['ilizarov', 'ring fixator', 'circular fixator', '環狀外固定器'], 'external fixation', '外固定器');
+O(['compartment syndrome', '腔室症候群', '隔腔症候群'], 'fasciotomy', '筋膜切開');
+O(['femoral popliteal bypass', 'femoropopliteal bypass', 'fem-pop bypass', 'fem pop bypass', 'femorodistal bypass', 'popliteal bypass', 'distal bypass', 'peripheral bypass', '周邊血管繞道'], 'open vascular bypass grafting', '周邊動靜脈血管繞道');   // 69041B-69043B
+
 // ------------------------------------------------------------ anatomy: body SITES only (carries a site across a compound query); no laterality, no pathology
 const anatomy = ('hand wrist forearm elbow arm shoulder finger fingers thumb index middle ring little pinky palm hip thigh knee leg ankle foot toe toes heel face scalp head neck chest abdomen back buttock eyelid lip nose ear ' +
   'cheek chin forehead jaw mandible trunk groin axilla calf shin sole nail breast sacrum sacral orbit tongue skull pelvis ' +
   '手 手部 手掌 手背 腕 手腕 前臂 肘 上臂 手臂 肩 手指 拇指 食指 中指 無名指 小指 髖 大腿 膝 小腿 踝 足 腳 趾 腳趾 足跟 臉 顏面 頭皮 頭 頸 胸 腹 背 臀 眼瞼 唇 鼻 耳 頰 下巴 額 腋 腹股溝 軀幹 下肢 上肢 乳房 薦骨 眼眶 舌').split(' ');
 
+// ------------------------------------------------------------ containing region, used ONLY by the partial match (nothing matches every word), 2026-12-13
+// A finger / toe site then also matches codes written for the hand / foot / limb (ICD index: Ganglion, finger -> M67.44- hand;
+// Mass, finger -> R22.3- upper limb). Not a one-way entry: "right ring finger cellulitis" must stay L03.011, not "right upper limb".
+const region = {};
+// Targets in order, nearest region first (each later one scores a little lower): a named finger -> any finger -> hand -> upper limb.
+for (const k of ['finger', 'fingers', 'fingertip', 'finger tip', 'finger pulp', '手指']) region[k] = ['hand', 'upper limb', '手部', '上肢'];
+for (const k of ['thumb', 'index', 'index finger', 'middle finger', 'ring finger', 'little finger', 'pinky', '1st finger', '2nd finger', '3rd finger', '4th finger', '5th finger',
+  '拇指', '食指', '中指', '無名指', '小指']) region[k] = ['finger', 'hand', 'upper limb', '手指', '手部', '上肢'];
+for (const k of ['toe', 'toes', 'hallux', 'big toe', 'great toe', 'lesser toe', '1st toe', '2nd toe', '3rd toe', '4th toe', '5th toe', 'little toe', '腳趾', '拇趾']) region[k] = ['foot', 'lower limb', '足部', '下肢'];
+
 // ------------------------------------------------------------ user decision (SPEC 8.2): keep exactly
 const prefer = { rupture: 'laceration', ruptured: 'laceration', 斷裂: '撕裂傷' };
 
-module.exports = { groups, oneway, anatomy, prefer };
+// ------------------------------------------------------------ ranking hints (2026-12-13): among rows that match equally, the usual meaning first
+// Same mechanism as prefer but a smaller flat bonus (W.favor) and no coding decision behind it; prefer above stays exactly SPEC 8.2.
+const favor = {
+  laceration: 'laceration without foreign body', lacerations: 'laceration without foreign body',   // skin laceration (S*1.x) before vessel / tendon rows
+  'skin tumor': 'benign neoplasm of skin', 'skin tumour': 'benign neoplasm of skin', 'skin mass': 'benign neoplasm of skin',   // before pathology: benign (D23)
+  'epidermoid cyst': 'epidermal cyst', 'epidermal inclusion cyst': 'epidermal cyst', 'inclusion cyst': 'epidermal cyst',   // L72.0 before eyelid / oral cysts
+  'diabetic foot ulcer': 'diabetes mellitus with foot ulcer', 'diabetic foot': 'diabetes mellitus with foot ulcer', 'dm foot': 'diabetes mellitus with foot ulcer', dfu: 'diabetes mellitus with foot ulcer',   // E1x.621 before Z86.31 history
+  verruca: 'viral wart', 'verruca vulgaris': 'viral wart', 'verruca plantaris': 'viral wart',   // B07 before A18.4 "tuberculosis verrucosa"
+  phalanx: 'transphalangeal', phalangeal: 'transphalangeal', phalanges: 'transphalangeal',   // amputation through a phalanx: S68.6 before S68.1 (MCP)
+  // toes by number: the "lesser toe(s)" / "great toe" rows before stress-fracture aliases and the other toe
+  '2nd toe': 'lesser toe', '3rd toe': 'lesser toe', '4th toe': 'lesser toe', '5th toe': 'lesser toe', 'second toe': 'lesser toe', 'third toe': 'lesser toe',
+  'fourth toe': 'lesser toe', 'fifth toe': 'lesser toe', 'little toe': 'lesser toe', '1st toe': 'great toe', 'first toe': 'great toe'
+};
+
+// ------------------------------------------------------------ dictation (speech-to-text) errors seen in Eugene's miss log (2026-12-13)
+// Used ONLY when the query as typed finds no full match: the rewritten query is tried, and kept if it does better
+// (the screen then says 已修正：love → left). Whole words / phrases, lower case.
+const rewrite = {
+  'love': 'left',                                  // "love index finger laceration"
+  'trance': 'trans', 'transfer': 'trans',          // trans-phalangeal: "thumb trance amputation", "transfer phalangeal amputation"
+  'the stove': 'distal', 'the door': 'distal',     // "the stove phalanx fracture", "the door radius"
+  'now mail': 'nail', 'mail': 'nail',              // "thumb now mail injury"
+  'acceleration': 'laceration',                    // "scalp acceleration"
+  'deployment': 'debridement',                     // "wound deployment"
+  'for our': 'forearm', 'four arm': 'forearm',     // "right for our laceration"
+  'left or': 'left foot', 'right or': 'right foot', // "right or laceration"
+  'donot': 'donor'                                 // typed: "donot site wound"
+};
+
+// ------------------------------------------------------------ words that may be dropped first when nothing matches every word
+// (positional / generic modifiers that ICD-10-CM descriptions usually leave out). Used only by the partial fallback.
+const soft = ['injury', 'injuries', 'injured', 'wound', 'wounds', 'defect', 'defects', 'lesion', 'lesions', 'problem', 'multiple', 'several',
+  'dorsal', 'dorsum', 'volar', 'palmar', 'plantar', 'medial', 'lateral', 'anterior', 'posterior', 'side', 'area', 'region', 'part',
+  'initial', 'ini', 'init', 'encounter', 'status', 'near', 'post',
+  // 2026-12-13 dev-set review: size / severity / course words ICD leaves out
+  'deep', 'large', 'huge', 'extensive', 'complicated', 'complex', 'small', 'tiny', 'severe', 'mild', 'minor', 'major', 'formation', 'exposure', 'exposed',
+  'suspect', 'suspected', 'suspicious', 'biopsy', 'over', 'level', 'site', 'change', 'changes', 'recurrent', 'mixed', 'dry', 'poor', 'total', 'indwelling',
+  'crease', 'pulp', 'tip', 'full thickness', 'full-thickness', 'partial thickness', 'partial-thickness',
+  'oblique', 'transverse', 'spiral', 'segmental', 'comminuted', 'displaced', 'nondisplaced', 'non-displaced', 'simple', 'closed', 'zone', 'type',   // fracture pattern / class words
+  'chronic', 'acute'];
+
+module.exports = { groups, oneway, anatomy, prefer, favor, region, rewrite, soft };
 
 if (require.main === module) {
   const fs = require('fs'), path = require('path');
@@ -629,9 +764,9 @@ if (require.main === module) {
     const key = m.slice().sort().join('\u0001');
     if (m.length > 1 && !seen.has(key)) { seen.add(key); gs.push(m); }
   }
-  for (const k of Object.keys(prefer)) if (!(ow[k] || []).includes(prefer[k])) { console.error('prefer target missing from oneway: ' + k); process.exit(1); }
+  for (const [name, m] of [['prefer', prefer], ['favor', favor]]) for (const k of Object.keys(m)) if (!(ow[k] || []).includes(m[k])) { console.error(name + ' target missing from oneway: ' + k); process.exit(1); }
   const out = '{"v":1,\n"groups":[\n' + gs.map(g => JSON.stringify(g)).join(',\n') + '\n],\n"oneway":{\n' +
-    Object.keys(ow).map(k => JSON.stringify(k) + ':' + JSON.stringify(ow[k])).join(',\n') + '\n},\n"anatomy":' + JSON.stringify(anatomy) + ',\n"prefer":' + JSON.stringify(prefer) + '}\n';
+    Object.keys(ow).map(k => JSON.stringify(k) + ':' + JSON.stringify(ow[k])).join(',\n') + '\n},\n"anatomy":' + JSON.stringify(anatomy) + ',\n"prefer":' + JSON.stringify(prefer) + ',\n"favor":' + JSON.stringify(favor) + ',\n"region":' + JSON.stringify(region) + ',\n"rewrite":' + JSON.stringify(rewrite) + ',\n"soft":' + JSON.stringify(soft) + '}\n';
   fs.writeFileSync(path.join(root, 'lexicon.json'), out);
   console.log(`lexicon.json: groups ${gs.length}, oneway ${Object.keys(ow).length}; pruned dead items: ${dead.length}`);
   if (process.argv.includes('--dead')) dead.forEach(d => console.log('  DEAD ' + d));

@@ -102,19 +102,44 @@
       }
       return sum ? Math.min(300, 100 * Math.log2(1 + sum)) : 0;
     }
+    // ICD code -> comparable key (no dot; injury codes without the 7th-character encounter) and prefix similarity:
+    // same code 1, same first 6 / 5 / 4 / 3 characters .85 / .5 / .25 / .05 (S62.610A ~ S62.611A ~ S62.620A ...).
+    // Chosen on PRS Doctor history (train before / test after; 2026-12-13): an exact-code-only match leaves most
+    // new diagnoses without any suggestion.
+    const icdKey = c => { let k = String(c).replace('.', ''); if (/^[ST]/.test(k) && k.length === 7) k = k.slice(0, 6); return k; };
+    function icdSim(a, b) {
+      if (a === b) return 1;
+      let L = 0; while (L < a.length && L < b.length && a[L] === b[L]) L++;
+      return L >= 6 ? 0.85 : L === 5 ? 0.5 : L === 4 ? 0.25 : L === 3 ? 0.05 : 0;
+    }
     function suggest(kind, trayCodes, n) {
       if (!trayCodes || !trayCodes.length) return [];
       const t = now(), want = kind === 'nhi' ? 'n:' : 'i:';
       const tray = new Set(trayCodes.map(c => tag(kindOf(c), c)));
+      const trayIcd = trayCodes.filter(c => kindOf(c) === 'i').map(icdKey);
+      const simCache = new Map();
+      const simOf = side => { // how close a pair side is to the tray: exact tray code 1, else ICD prefix similarity
+        if (tray.has(side)) return 1;
+        if (side.slice(0, 2) !== 'i:' || !trayIcd.length) return 0;
+        let v = simCache.get(side);
+        if (v === undefined) { const k = icdKey(side.slice(2)); v = 0; for (const a of trayIcd) { const x = icdSim(a, k); if (x > v) v = x; } simCache.set(side, v); }
+        return v;
+      };
       const acc = new Map();
       for (const k of Object.keys(d.pair)) {
         const bar = k.indexOf('|'), a = k.slice(0, bar), b = k.slice(bar + 1);
-        const inA = tray.has(a), inB = tray.has(b);
-        if (inA === inB) continue; // need exactly one side in the tray
-        const other = inA ? b : a;
-        if (other.slice(0, 2) !== want) continue;
-        acc.set(other, (acc.get(other) || 0) + decayed(d.pair[k], t));
+        for (const [me, other] of [[a, b], [b, a]]) {
+          if (other.slice(0, 2) !== want || tray.has(other)) continue;
+          const s = simOf(me); if (!s) continue;
+          acc.set(other, (acc.get(other) || 0) + s * decayed(d.pair[k], t));
+        }
       }
+      if (!acc.size) return [];
+      // smoothing: a little of the code's overall use (half of the best association at most) breaks thin evidence
+      let best = 0; for (const v of acc.values()) if (v > best) best = v;
+      const u = d.use[kind] || {}; let umax = 0; const ud = new Map();
+      for (const c of Object.keys(u)) { const v = decayed(u[c], t); ud.set(c, v); if (v > umax) umax = v; }
+      if (umax) for (const [c, v] of ud) { const o = want + c; if (tray.has(o)) continue; acc.set(o, (acc.get(o) || 0) + 0.5 * best * v / umax); }
       return Array.from(acc, ([c, v]) => ({ code: c.slice(2), n: Math.round(v * 100) / 100 })).sort((x, y) => y.n - x.n || (x.code < y.code ? -1 : 1)).slice(0, n);
     }
     function recordMiss(kind, query) {

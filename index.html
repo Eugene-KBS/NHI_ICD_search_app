@@ -117,6 +117,7 @@
   .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px;}
   .chip{min-height:40px;border:1px solid var(--blue);background:var(--blue-soft);color:#1e40af;border-radius:999px;padding:0 14px;font-size:13px;font-weight:600;cursor:pointer;max-width:100%;}
   .chip b{font-family:ui-monospace,Menlo,Consolas,monospace;margin-right:6px;}
+  .sugbar{margin:0 0 10px;}
   .links{display:flex;flex-wrap:wrap;gap:4px 18px;justify-content:center;margin:18px 0 8px;}
   .lnk{min-height:40px;border:none;background:transparent;color:#64748b;font-size:13px;text-decoration:underline;cursor:pointer;padding:0 4px;}
   .foot-inner .row{display:flex;gap:10px;}
@@ -150,7 +151,7 @@
     </div>
     <div id="status" class="status"></div>
   </div></div>
-  <div class="wrap"><div id="results" class="list"></div></div>
+  <div class="wrap"><div id="sugBar" class="sugbar hidden"></div><div id="results" class="list"></div></div>
 </div>
 
 <!-- ===== 病人清單 ===== -->
@@ -257,6 +258,17 @@ function refreshBar(){
   $('goR').textContent = '診斷 '+tray.dx.length+'・手術 '+tray.op.length+'　›';
   const inSearch = !$('searchView').classList.contains('hidden');
   $('goPatient').classList.toggle('hide', !(n>0 && inSearch));
+  updateSug();
+}
+/* 建議手術：ICD 分頁選了診斷之後，依過去的病例（含 PRS 匯入）列出最可能的健保碼，一點就加入 */
+function updateSug(){
+  const el=$('sugBar'); if(!el) return;
+  let h='';
+  if(tab==='icd' && tray.dx.length && engine && engine.ready('nhi')){
+    const recs=[]; safe(()=>L.suggest('nhi',trayCodes(),4),[]).forEach(s=>{ const r=recOf('nhi',s.code); if(r) recs.push(r); });
+    if(recs.length) h='<div class="sec-h">建議手術</div><div class="chips">'+recs.map(r=>'<button class="chip" data-act="sug" data-code="'+esc(r.code)+'"><b>'+esc(r.code)+'</b>'+esc(shortZh(r.zh||r.en))+'</button>').join('')+'</div>';
+  }
+  el.innerHTML=h; el.classList.toggle('hidden',!h);
 }
 function markSel(kind, code){
   const on = inTray(kind, code);
@@ -311,7 +323,7 @@ function notesText(notes){
   notes.forEach(n=>{
     if(n.type==='fix') out.push('已修正：'+n.from+' → '+n.to);
     else if(n.type==='syn') out.push('同義：'+n.from+' → '+n.to);
-    else if(n.type==='partial') out.push('找不到完全符合，以下為部分符合（未含：'+(n.dropped||[]).join('、')+'）');
+    else if(n.type==='partial') out.push('找不到完全符合，以下為部分符合（未含：'+((n.topDropped&&n.topDropped.length?n.topDropped:n.dropped)||[]).join('、')+'）');   // 第一筆沒有的字
     else if(n.type==='split') out.push('已拆成 '+(n.labels||[]).length+' 個診斷分別搜尋');
   });
   return out.join('　');
@@ -392,8 +404,14 @@ elResults.addEventListener('click', e=>{
   const rec=recOf(kind,code); if(!rec) return;
   addToTray(rec); markSel(kind,code);
   if(kind==='icd'){
-    copyText(code).then(ok=>showToast(ok ? '已複製 '+code+'・已加入病人清單' : code+'・已加入病人清單（請手動複製）', ok?1600:3000));
+    const sug=!$('sugBar').classList.contains('hidden') ? '（上方有建議手術）' : '';
+    copyText(code).then(ok=>showToast(ok ? '已複製 '+code+'・已加入病人清單'+sug : code+'・已加入病人清單（請手動複製）', ok?1600:3000));
   }
+});
+$('sugBar').addEventListener('click', e=>{
+  const b=e.target.closest('[data-act="sug"]'); if(!b) return;
+  const r=recOf('nhi', b.dataset.code); if(!r) return;
+  addToTray(r); showToast('已加入手術 '+r.code, 1400);
 });
 
 /* ── 分頁 / 輸入 ── */
@@ -402,7 +420,7 @@ function setTab(which){
   $('tabNhi').classList.toggle('on',which==='nhi');
   $('tabIcd').classList.toggle('on',which==='icd'); $('tabIcd').classList.toggle('icd',which==='icd');
   document.body.classList.toggle('icd',which==='icd');
-  elQ.placeholder=PLACEHOLDER[which]; elQ.value=TERM[which];
+  elQ.placeholder=PLACEHOLDER[which]; elQ.value=TERM[which]; updateSug();
   $('clr').classList.toggle('hidden',!elQ.value);
   lastNote=''; runSearch(); window.scrollTo(0,0);
 }

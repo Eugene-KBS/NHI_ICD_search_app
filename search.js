@@ -22,10 +22,15 @@
     text: 700, partial: 300,                                // all-tokens text tier / partial fallback base
     exactWord: 250, zhSubstr: 500,                          // whole query is one exact word / substring of zh
     qExact: 60, qPrefix: 40, qLex: 35, qLexG: 58, qAlias: 30, qChunk: 25, qFuzzy: 15, // per-token quality
-    qMorphI: 55, qMorphA: 48, qMorphV: 42,                  // word forms: plural/spelling (same word) > adjective<->noun > verb<->noun (all below the typed word)
+    qMorphI: 55, qMorphA: 48, qMorphV: 42,
+    neg: 120,                                               // a query word found in the record only after "without" (without damage to nail)
+    keep: 100, softImp: 0.4, siteImp: 0.6, latImp: 0.6, dropTwoMax: 7,   // partial fallback: weight of the specificity (IDF) of each matched word;
+    coreHit: 300,                                           // soft / site / laterality words count less (quality too), a matched diagnosis word adds coreHit; drop-two up to N words
     qFirst: 12,                                             // E9: first target of an ordered one-way entry (official wording)
     qJoin: 10,                                              // E6: literal joined form (le fort -> lefort) above plain exact
     prefer: 250,                                            // E4: flat record bonus for a match through a preferred target
+    favor: 150,                                             // lexicon "favor" (ranking hint, no coding decision): smaller flat bonus
+    qRegion: 30,                                            // lexicon "region" (finger -> hand / upper limb): partial match only
     cover: 150, adj: 100, pair: 40,                         // coverage (tuned 120->150 for I3), all-tokens adjacency, E5 per adjacent pair
     header: -300, unsp: -40                                 // non-billable header; E1 laterality-unspecified penalty
   };
@@ -201,7 +206,11 @@
     for (const k of map.keys()) if (/^[a-z]{4,}$/.test(k)) keyWords.add(k);
     const anat = ((lex && lex.anatomy) || []).map(nm).filter(Boolean);
     const prefer = new Map(); for (const k of Object.keys((lex && lex.prefer) || {})) prefer.set(nm(k), nm(lex.prefer[k]));
-    return { prefer, map, keyWords: Array.from(keyWords).sort(), get: k => map.get(k) || null, anatLatin: new Set(anat.filter(a => !CJK_RE.test(a))), anatCjk: anat.filter(a => CJK_RE.test(a)).sort((a, b) => b.length - a.length) };
+    const favor = new Map(); for (const k of Object.keys((lex && lex.favor) || {})) favor.set(nm(k), nm(lex.favor[k]));
+    const region = new Map(); for (const k of Object.keys((lex && lex.region) || {})) region.set(nm(k), [].concat(lex.region[k]).map(nm).filter(Boolean));
+    const rewrites = Object.keys((lex && lex.rewrite) || {}).map(k => [nm(k), nm(lex.rewrite[k])]).filter(x => x[0] && x[1] && x[0] !== x[1]).sort((a, b) => b[0].length - a[0].length);
+    const soft = new Set(((lex && lex.soft) || []).map(nm).filter(Boolean));
+    return { rewrites, soft, prefer, favor, region, map, keyWords: Array.from(keyWords).sort(), get: k => map.get(k) || null, anatLatin: new Set(anat.filter(a => !CJK_RE.test(a))), anatCjk: anat.filter(a => CJK_RE.test(a)).sort((a, b) => b.length - a.length) };
   }
 
   // Compile an expansion phrase into alternatives; an alternative = conjunction of atoms.
@@ -226,6 +235,30 @@
     // userMode 'u': exact + any prefix; 'x': lexicon (prefix only when >= 5 chars, else plural); 'f': exact only
     const pm = userMode === 'u' ? 1 : userMode === 'f' ? 0 : (w.length >= 5 ? 1 : 2);
     return { t: 'w', s: w, qe, qp, pm };
+  }
+
+  // ---------------------------------------------------------------- negation: words that occur only after "without"
+  // "Laceration without foreign body of left ring finger without damage to nail" -> [foreign, body, damage, nail]
+  // (up to 3 content words after each "without", stopping at punctuation, "with", "and", or "of" once a word is taken).
+  const NEG_STOP = new Set(['to', 'the', 'a', 'an', 'in', 'at', 'for']);
+  function negWordsOf(en) {
+    if (en.indexOf('without') < 0) return null;
+    const parts = en.split(/\bwithout\b/), neg = new Set(), pos = new Set();
+    for (const w of parts[0].match(/[a-z]+/g) || []) pos.add(w);
+    for (let p = 1; p < parts.length; p++) {
+      const seg = parts[p], head = seg.match(/^[^,;()]*/)[0], ws = head.match(/[a-z]+/g) || [];
+      let taken = 0, k = 0;
+      for (; k < ws.length && taken < 3; k++) {
+        const w = ws[k];
+        if (w === 'with' || w === 'and' || (w === 'of' && taken)) break;
+        if (NEG_STOP.has(w) || w === 'of') continue;
+        neg.add(w); taken++;
+      }
+      for (let j = k; j < ws.length; j++) pos.add(ws[j]);
+      for (const w of seg.slice(head.length).match(/[a-z]+/g) || []) pos.add(w);
+    }
+    const out = []; for (const w of neg) if (!pos.has(w)) out.push(w);
+    return out.length ? out : null;
   }
 
   // ---------------------------------------------------------------- morphology (word forms, spelling variants)
@@ -304,7 +337,7 @@
     const S = {
       kind, n, recs: rows, z: new Array(n), c: new Array(n),
       nw: new Uint8Array(n), zl: new Int16Array(n), ct: new Uint8Array(n), unsp: new Uint8Array(n), enc: new Int8Array(n), bill: new Uint8Array(n), prior: new Int8Array(n),
-      descEnd: new Int32Array(n), pool: [], scratch: [], zcache: new Map(), zall: null, byLen: null, abbr: null
+      descEnd: new Int32Array(n), pool: [], scratch: [], zcache: new Map(), zall: null, byLen: null, abbr: null, neg: new Array(n), hasNeg: false
     };
     // descendants (ICD billable flag + alias propagation range)
     for (let i = 0; i < n; i++) {
@@ -324,6 +357,7 @@
       const en = norm(r.en), ex = [];
       let z = norm(r.zh);
       const words = enWords(en, ex);
+      const ng = negWordsOf(en); if (ng) { S.neg[i] = ng; S.hasNeg = true; }
       // E2: coverage is computed on the description without its encounter suffix, so the 7th-character
       // variants of one concept tie (the fixed A > D > S order is applied separately in collect()).
       const encAt = kind === 'icd' ? en.search(/, (?:initial encounter|subsequent encounter|sequela)/) : -1;
@@ -523,7 +557,7 @@
           if (ex) {
             const u = newUnit(key, false, seg.map(t => t.raw), ex, seg);
             // a phrase also keeps the plain token-by-token reading (each token with its own expansions)
-            u.parts = seg.map(t => newUnit(t.raw, false, [t.raw], lex.get(t.raw) || (t.joined && lex.get(t.joined)) || null, [t]));
+            u.parts = seg.map(t => newUnit(t.raw, false, [t.raw], tokenLex(t), [t]));
             if (len === 2) { const j = joinedOf(S, seg[0], seg[1]); if (j) addJoined(u, j); }
             units.push(u);
             i += len; done = true;
@@ -539,10 +573,33 @@
           addJoined(u, j); units.push(u); i++;
           continue;
         }
-        const ex = lex.get(t.raw) || (t.joined && lex.get(t.joined)) || null;
-        units.push(newUnit(t.raw, t.cjk, [t.raw], ex, [t]));
+        units.push(newUnit(t.raw, t.cjk, [t.raw], tokenLex(t), [t]));
       }
       return units;
+    }
+    // lexicon entry of one token; "fdp-4" / "edc-2" (tendon + finger number) take the entry of the word
+    function tokenLex(t) {
+      return lex.get(t.raw) || (t.joined && lex.get(t.joined)) || (t.parts && t.parts.length === 2 && /^\d+$/.test(t.parts[1]) && lex.get(t.parts[0])) || null;
+    }
+    // what a unit is, for the partial fallback and compound queries: 'lat' (right, left ...), 'site' (body site, joint,
+    // digit, or a word whose lexicon targets are sites: occipital -> scalp, 4th toe -> lesser toe), 'soft' (lexicon
+    // "soft": dorsal, deep, injury ... and numbers), else 'core' (the diagnosis words)
+    const LAT_SET = new Set(['right', 'rt', 'left', 'lt', 'bilateral', 'bilat', 'bil', 'both', '右', '左', '雙', '右側', '左側', '雙側', '兩側']);
+    const SITE_EXTRA = new Set(('upper lower proximal distal mid middle lesser great big first second third fourth fifth 1st 2nd 3rd 4th 5th joint joints ' +
+      'interphalangeal metacarpophalangeal metatarsophalangeal carpometacarpal phalanx phalanges phalangeal metacarpal metatarsal web space limb limbs ' +
+      'extremity extremities digit digits skin').split(' '));
+    function siteWord(w) { return lex.anatLatin.has(w) || SITE_EXTRA.has(w) || LAT_SET.has(w) || lex.soft.has(w); }
+    function unitClass(u) {
+      if (u.cjk) {
+        const w = u.words[0], rest = w.replace(/^[右左雙兩]側?/, '');
+        if (!rest) return 'lat';
+        return lex.anatCjk.indexOf(rest) >= 0 ? 'site' : 'core';
+      }
+      if (lex.soft.has(u.label) || u.words.every(w => /^\d/.test(w) || w.length < 2 || w === 'cm' || w === 'mm')) return 'soft';
+      if (u.words.every(w => LAT_SET.has(w))) return 'lat';
+      if (u.words.every(siteWord)) return 'site';
+      if (u.exs.some(e => { const t = e.match(/[a-z0-9]+/g); return t && !CJK_RE.test(e) && t.every(siteWord); })) return 'site';
+      return 'core';
     }
     function addJoined(u, j) {
       u.lit.push({ atoms: [mkWord(j, W.qExact + W.qJoin, W.qPrefix, 'u')] });
@@ -570,8 +627,8 @@
       for (const e of u.exs) {
         let q = (ex.g && ex.g.has(e)) || oneCjk ? W.qLexG : W.qLex;
         if (ex.first && ex.first.has(e)) q += W.qFirst;
-        const pref = lex.prefer.get(label) === e;
-        for (const a of expAlts(e, q, q, 'x')) u.lex.push({ alt: a, src: e, pref, q });
+        const pref = lex.prefer.get(label) === e, fav = !pref && lex.favor.get(label) === e;
+        for (const a of expAlts(e, q, q, 'x')) u.lex.push({ alt: a, src: e, pref, fav, q });
       }
       // morphology: "<site>癌" is written "<site>…惡性腫瘤" in the official Chinese ICD text
       if (cjk && words[0].length >= 2 && words[0].length <= 8 && words[0].endsWith('癌')) {
@@ -595,6 +652,9 @@
         }
       }
       if (u.simple) for (const e of u.exs) if (/^[a-z0-9]+$/.test(e)) u.simple.push(e);
+      // containing region (partial match only): finger -> hand / upper limb
+      u.reg = []; const rn = [0, 0];   // nearest region first: each later target of the same script scores 4 lower
+      for (const e of lex.region.get(label) || []) { const z = CJK_RE.test(e) ? 1 : 0, qr = W.qRegion - 4 * rn[z]++; for (const a of expAlts(e, qr, qr, 'x')) u.reg.push(a); }
       // zh strings of the unit (for E5 pair adjacency in the Chinese description)
       const zs = []; if (cjk) zs.push(words[0]);
       for (const e of u.exs) if (/^[㐀-䶿一-鿿]+$/.test(e)) zs.push(e);
@@ -646,6 +706,12 @@
 
     // ---- fuzzy: Damerau-Levenshtein vs vocabulary + lexicon keys
     function fuzzyCands(S, w) {
+      const fc = S.fuzzCache || (S.fuzzCache = new Map());
+      let hit = fc.get(w);
+      if (!hit) { hit = fuzzyCands0(S, w); if (fc.size > 2000) fc.clear(); fc.set(w, hit); }
+      return hit;
+    }
+    function fuzzyCands0(S, w) {
       const L = w.length, d = L >= 8 ? 2 : 1;
       if (!S.byLen) {
         S.byLen = new Map();
@@ -687,20 +753,20 @@
     }
 
     // ---- fill one unit into q (a dense Uint8Array). Returns true when anything matched.
-    function fillUnit(S, u, q, notes, forceFuzzy) {
+    function fillUnit(S, u, q, notes, forceFuzzy, withRegion) {
       u.fuzzy = []; u.pq = null;
       let litHits = 0;
       for (const alt of u.lit) litHits += fillAlt(S, alt, q);
       if (u.parts) { // phrase: token-by-token reading = AND (min) of the sub-units
         const subs = [];
-        for (let j = 0; j < u.parts.length; j++) { u.parts[j].pidx = MAX_UNITS + j; const sq = poolArr(S, MAX_UNITS + j); sq.fill(0); fillUnit(S, u.parts[j], sq, notes, forceFuzzy); subs.push(sq); }
+        for (let j = 0; j < u.parts.length; j++) { u.parts[j].pidx = MAX_UNITS + j; const sq = poolArr(S, MAX_UNITS + j); sq.fill(0); fillUnit(S, u.parts[j], sq, notes, forceFuzzy, withRegion); subs.push(sq); }
         for (let i = 0, n = S.n; i < n; i++) {
           let m = 255; for (let j = 0; j < subs.length; j++) { const v = subs[j][i]; if (v < m) m = v; }
           if (m && q[i] < m) { if (!q[i]) litHits++; q[i] = m; }
         }
         for (const pu of u.parts) if (pu.pq) { // a preferred target hit inside the phrase reading counts for the phrase
           if (!u.pq) { u.pq = prefArr(S, u.pidx); u.pq.fill(0); }
-          for (let i = 0, n = S.n; i < n; i++) if (pu.pq[i]) u.pq[i] = 1;
+          for (let i = 0, n = S.n; i < n; i++) if (pu.pq[i]) u.pq[i] |= pu.pq[i];
         }
       }
       // E10: a literal match of the typed word is never worse than any (non-preferred) lexicon expansion of it
@@ -712,14 +778,15 @@
       let lexHits = 0, firstLex = null;
       for (const le of u.lex) {
         let h;
-        if (le.pref) { // E4: remember which records matched through the preferred target
+        if (le.pref || le.fav) { // E4: remember which records matched through the preferred target (bit 1) / favored target (bit 2)
           const tmp = poolArr(S, PREF_TMP); tmp.fill(0); fillAlt(S, le.alt, tmp);
           if (!u.pq) { u.pq = prefArr(S, u.pidx); u.pq.fill(0); }
-          h = 0;
-          for (let i = 0, n = S.n; i < n; i++) { const v = tmp[i]; if (!v) continue; u.pq[i] = 1; if (q[i] < v) { if (!q[i]) h++; q[i] = v; } }
+          h = 0; const bit = le.pref ? 1 : 2;
+          for (let i = 0, n = S.n; i < n; i++) { const v = tmp[i]; if (!v) continue; u.pq[i] |= bit; if (q[i] < v) { if (!q[i]) h++; q[i] = v; } }
         } else h = fillAlt(S, le.alt, q);
         if (h && !firstLex) firstLex = le.src; lexHits += h;
       }
+      if (withRegion) for (const a of u.reg) lexHits += fillAlt(S, a, q);
       // morphology: other forms of the typed word that exist in the data (plural, adjective <-> noun, spelling)
       let morphHits = 0, firstMorph = null; u.morph = [];
       if (u.fuzzOk) {
@@ -748,10 +815,10 @@
       return any;
     }
     // ---- fill all units. forceFuzzy: retry mode (fuzzy for every Latin token >= 4 letters)
-    function fillUnits(S, units, notes, forceFuzzy) {
+    function fillUnits(S, units, notes, forceFuzzy, withRegion) {
       for (let ui = 0; ui < units.length; ui++) {
         const u = units[ui], q = poolArr(S, ui); q.fill(0); u.q = q; u.pidx = ui;
-        fillUnit(S, u, q, notes, forceFuzzy);
+        fillUnit(S, u, q, notes, forceFuzzy, withRegion);
         let df = 0; for (let i = 0, n = S.n; i < n; i++) if (q[i]) df++;
         u.df = df;
       }
@@ -775,19 +842,22 @@
     //      (b) E5: +W.pair for every pair of consecutive query units found adjacent, in order, in en or zh (after expansion)
     function adjacency(S, rec, idx, us, qz) {
       // consecutive query TOKENS (a phrase / joined unit contributes its own tokens)
-      const units = us._flat || (us._flat = [].concat(...us.map(u => (u.parts ? u.parts : [u]))));
+      const units = us._flat || (us._flat = [].concat(...us.map(u => (u.parts ? u.parts.map(p => { p.owner = u; return p; }) : [u]))));
       const U = units.length;
       if (U < 2) return 0;
+      // partial match: a word the record did not match takes no part in adjacency ("right upper back abscess" must
+      // not reward "right upper limb" for the neighbours "right upper" when "upper back" did not match)
+      const live = u => (u.owner || u).q[idx] > 0, all = units.every(live);
       if (units.every(u => u.cjk)) { // pure Chinese query: whole-run substring + each adjacent pair (words/expansions)
         const z = S.z[idx]; let b = z.indexOf(qz) >= 0 ? W.adj : 0;
-        for (let k = 0; k + 1 < U; k++) if (pairZh(z, units[k], units[k + 1])) b += W.pair;
+        for (let k = 0; k + 1 < U; k++) if (live(units[k]) && live(units[k + 1]) && pairZh(z, units[k], units[k + 1])) b += W.pair;
         return b;
       }
       if (!rec._ew) rec._ew = enWords(norm(rec.en).replace(/['’]s\b/g, '')).filter(w => !STOP.has(w)); // stop-words and possessive 's (Bell's palsy) never break adjacency
       const ew = rec._ew, z = S.z[idx];
       const at = (u, p) => { if (p >= ew.length) return false; const w = ew[p]; for (const s of u.simple) if (w.startsWith(s)) return true; return false; };
       let bonus = 0;
-      if (units.every(u => u.simple)) {
+      if (all && units.every(u => u.simple)) {
         let bestOk = 0;
         for (let p = 0; p < ew.length; p++) {
           if (!at(units[0], p)) continue;
@@ -799,6 +869,7 @@
       }
       for (let k = 0; k + 1 < U; k++) {
         const a = units[k], b = units[k + 1]; let hit = false;
+        if (!all && (!live(a) || !live(b))) continue;
         if (a.simple && b.simple) for (let p = 0; p + 1 < ew.length && !hit; p++) if (at(a, p) && at(b, p + 1)) hit = true;
         if (!hit && pairZh(z, a, b)) hit = true;
         if (hit) bonus += W.pair;
@@ -815,8 +886,87 @@
 
     // ---- search
     const EMPTY = () => ({ rows: [], total: 0, notes: [] });
+    let memo = null;
     function search(kind, query, opts) {
-      try { return compound(kind, query, opts || {}); } catch (e) { return EMPTY(); }
+      try {
+        opts = opts || {};
+        memo = new Map();
+        let best = compound(kind, query, opts), q = query;
+        // a plain full match of the query as typed is final; a fuzzy fix, a split or a partial match may still improve
+        const plain = r => fullHit(r) && !r.notes.some(x => x.type === 'fix' || x.type === 'split' || x.type === 'partial');
+        if (plain(best)) return best;
+        // 1. dictation (speech-to-text) errors: retry with the rewritten query, keep it only when it does better
+        const rw = rewriteQuery(query);
+        if (rw) {
+          const r2 = compound(kind, rw.q, opts);
+          if (betterThan(r2, best)) { r2.notes = [{ type: 'fix', from: rw.from.join(' / '), to: rw.to.join(' / ') }].concat(r2.notes || []); best = r2; q = rw.q; }
+        }
+        if (plain(best)) return best;
+        // 2. long clinical phrases: retry without sizes ("2 x 1 cm"), parentheses, a history clause ("s/p I&D at 5/12")
+        //    and a trailing purpose clause ("for STSG"); kept when at least as good (it says the same with less noise)
+        const cq = cleanupQuery(q);
+        if (cq) {
+          const r3 = compound(kind, cq, opts);
+          if (betterThan(r3, best)) { r3.notes = (best.notes || []).filter(x => x.type === 'fix').concat([{ type: 'trim', from: norm(q).replace(/\s+/g, ' ').trim(), to: cq }], r3.notes || []); best = r3; }
+        }
+        return best;
+      } catch (e) { return EMPTY(); } finally { memo = null; }
+    }
+    const fullHit = r => r.rows.length > 0 && r.rows.some(x => x.via !== 'partial');
+    const PROC_WORD = /^(?:op|ops|operation|operations|surgery|surgeries|surgical|debridement|debridements|i&d|incision|drainage|excision|excisional|amputation|fasciotomy|orif|crif|stsg|ftsg|flap|flaps|reconstruction|repair|rfa|tace|ccrt|chemotherapy|radiotherapy|c\/t|r\/t|biopsy|implantation|removal|graft|grafting|packing|dressing|npwt|vac|[a-z]+(?:ectomy|otomy|ostomy|plasty|pexy|rrhaphy|desis))$/;
+    const DATE_RE = /^\d{1,4}(?:[\/.-]\d{1,2}){1,2}$/, HIST_KEY = /^(?:s\/p|post|after|post-op|postop|postoperative)$/;
+    function cleanupQuery(query) {
+      const before = norm(query).replace(/\s+/g, ' ').trim();
+      let s = before.replace(/\([^)]*\)/g, ' ');
+      s = s.replace(/[~≈]?\s*\d+(?:\.\d+)?\s*(?:[x×*]\s*\d+(?:\.\d+)?\s*)*(?:cm2|cm²|cm|mm|公分)(?![a-z])/g, ' ');
+      s = s.replace(/(?:^|\s)(?:secondary to|for|r\/o|rule out|to rule out)\s.*$/, ' ');        // etiology / purpose (everything after)
+      // history: drop the keyword, the procedure words after it and a date, keep what follows
+      // ("right axilla post excision abscess" -> right axilla abscess); an unknown word after
+      // "post" may be "posterior": only the keyword goes
+      const t = s.replace(/\bstatus post\b/g, 's/p').split(' ').filter(Boolean), out = [];
+      const word = x => (x || '').replace(/[,;]+$/, '');
+      for (let i = 0; i < t.length; i++) {
+        if (!HIST_KEY.test(word(t[i]))) { out.push(t[i]); continue; }
+        let j = i + 1, took = /^post-?op|^postoperative/.test(t[i]) ? 1 : 0;
+        while (j < t.length) {
+          const w = word(t[j]), nx = word(t[j + 1]);
+          if (PROC_WORD.test(w)) { took++; j++; continue; }
+          if (took && (w === 'at' || w === 'on') && DATE_RE.test(nx)) { j += 2; continue; }
+          if (took && DATE_RE.test(w)) { j++; continue; }
+          if (took && /^(?:and|&|\+|with)$/.test(w) && t[j + 1] !== undefined && (PROC_WORD.test(nx) || j + 2 === t.length)) { j += 2; took++; continue; }
+          break;
+        }
+        i = j - 1;
+      }
+      s = out.join(' ').replace(/\s+/g, ' ').replace(/^[\s,;]+|[\s,;]+$/g, '').trim();
+      return s && s !== before ? s : null;
+    }
+    function rewriteQuery(query) {
+      if (!lex.rewrites.length) return null;
+      let s = ' ' + norm(query).replace(/\s+/g, ' ').trim() + ' ';
+      const from = [], to = [];
+      for (const [a, b] of lex.rewrites) {
+        const pat = ' ' + a + ' ';
+        if (s.indexOf(pat) < 0) continue;
+        while (s.indexOf(pat) >= 0) s = s.replace(pat, ' ' + b + ' ');
+        from.push(a); to.push(b);
+      }
+      return from.length ? { q: s.trim(), from, to } : null;
+    }
+    // is result a at least as good as b? (ties go to a: the corrected / cleaned query)
+    function quality(r) {
+      const ps = r.notes.filter(x => x.type === 'partial');
+      return { rows: r.rows.length > 0, full: fullHit(r), nPartial: ps.length, dropped: ps.reduce((a, p) => a + (p.topDropped || p.dropped || []).length, 0), core: ps.reduce((a, p) => a + (p.coreDropped || 0), 0), fix: r.notes.some(x => x.type === 'fix') };
+    }
+    function betterThan(a, b) {
+      const A = quality(a), B = quality(b);
+      if (A.rows !== B.rows) return A.rows;
+      if (!A.rows) return false;
+      if (A.full !== B.full) return A.full;
+      if (A.core !== B.core) return A.core < B.core;                   // the first row keeps more diagnosis words
+      if (A.nPartial !== B.nPartial) return A.nPartial < B.nPartial;   // split: fewer parts that only matched partially
+      if (A.full && A.fix !== B.fix) return !A.fix;                     // both full: the one that needed no typo guess
+      return A.dropped <= B.dropped;
     }
     // ---- compound queries (SPEC 8.1): single concept first, then split at connectors with context carry-over
     const CONN_LATIN = /(?:^|\s)(?:with|w\/|and|&|\+)(?=\s|$)|[,;]/g;
@@ -855,7 +1005,13 @@
       const wholeFull = () => (whole = searchImpl(kind, wholeQ, opts));
       const parts = qn.replace(CONN_LATIN, '|').replace(CONN_CJK, '|').split('|').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 4);
       if (parts.length < 2) return wholeFull();
-      const lats = parts.map(laterality), ans = parts.map(anatomyOf);
+      const lats = parts.map(laterality), ans = parts.map(anatomyOf), S = stores[kind];
+      // diagnosis words of each Latin part ("right wrist, forearm and elbow cellulitis": only the last part has one)
+      const cores = parts.map(p => {
+        if (!S || CJK_RE.test(p)) return null;
+        const tk = tokenize(p).filter(t => !STOP.has(t.raw));
+        return tk.length ? makeUnits(S, tk).filter(u => unitClass(u) === 'core').map(u => u.label) : null;
+      });
       const limit = opts.limit > 0 ? opts.limit : 300, res = [];
       for (let i = 0; i < parts.length; i++) {
         let lat = lats[i], anat = ans[i];
@@ -872,17 +1028,24 @@
         if (own || inh.length) tries.push([own, inh.join(sep)].filter(Boolean));
         if (own && inh.length) tries.push([own]);
         tries.push([]);
-        let pick = null, fallback = null;
-        for (let ti = 0; ti < tries.length; ti++) {
-          const t = tries[ti];
-          const label = (t.length ? t.join(sep) + sep : '') + parts[i];
-          const r = searchImpl(kind, cjkRun ? spaceCjk(label) : label, Object.assign({}, opts, { limit, noPartial: ti < tries.length - 1 }));
-          if (r.rows.length) {
-            if (!fallback) fallback = { label, r };
-            if (r.rows.some(x => x.via !== 'partial')) { pick = { label, r }; break; }
-          }
+        let coreInh = '';
+        if (cores[i] && !cores[i].length) { // only sites / laterality: borrow the nearest part's diagnosis words (later part first on a tie)
+          for (let d = 1; d < parts.length && !coreInh; d++) for (const j of [i + d, i - d]) if (!coreInh && cores[j] && cores[j].length) coreInh = cores[j].join(' ');
         }
-        pick = pick || fallback;
+        const run = post => {
+          let pk = null, fallback = null;
+          for (let ti = 0; ti < tries.length; ti++) {
+            const t = tries[ti];
+            const label = (t.length ? t.join(sep) + sep : '') + parts[i] + (post ? sep + post : '');
+            const r = searchImpl(kind, cjkRun ? spaceCjk(label) : label, Object.assign({}, opts, { limit, noPartial: ti < tries.length - 1 }));
+            if (r.rows.length) {
+              if (!fallback) fallback = { label, r };
+              if (r.rows.some(x => x.via !== 'partial')) { pk = { label, r }; break; }
+            }
+          }
+          return pk || fallback;
+        };
+        const pick = (coreInh && run(coreInh)) || run('');
         if (pick) res.push({ label: pick.label, query: pick.label, rows: pick.r.rows, total: pick.r.total, notes: pick.r.notes });
       }
       if (!res.length) return wholeFull();
@@ -913,6 +1076,13 @@
       return out;
     }
     function searchImpl(kind, query, opts) {
+      if (!memo) return searchImpl0(kind, query, opts);
+      const mk = kind + '\u0001' + query + '\u0001' + (opts.noPartial ? 1 : 0) + '\u0001' + (opts.limit || 0);
+      let r = memo.get(mk);
+      if (!r) { r = searchImpl0(kind, query, opts); memo.set(mk, r); }
+      return { rows: r.rows, total: r.total, notes: r.notes.slice() };
+    }
+    function searchImpl0(kind, query, opts) {
       const S = stores[kind]; if (!S) return EMPTY();
       const qn0 = norm(query).trim(); if (!qn0) return EMPTY();
       const qn = qn0.length > 200 ? qn0.slice(0, 200) : qn0;
@@ -961,26 +1131,32 @@
           res = collect(S, units, cs, cv, W.text, 'text', limit, boost, asksUnsp, qn, qz, toks, asksEnc);
         }
         if ((!res || res.total === 0) && units.length >= 2 && !opts.noPartial) {
-          // fallback (ii): partial (E7) — union of every drop-one variant (all tokens but one), ranked by score.
-          // Units that matched nothing anywhere are dropped together (a single variant) when that leaves something.
-          const zero = units.filter(u => u.df === 0);
-          const variants = [], used = new Set();
-          if (zero.length && zero.length < units.length) {
-            const v = []; units.forEach((u, k) => { if (u.df > 0) v.push(k); else used.add(k); });
-            variants.push(v);
-          } else if (!zero.length) {
-            for (let k = 0; k < units.length; k++) {
-              const v = []; for (let j = 0; j < units.length; j++) if (j !== k) v.push(j);
-              if (countAnd(S, v.map(j => units[j])) > 0) { variants.push(v); used.add(k); }
+          // refill: the forced fuzzy pass above also matched near-spellings of words that exist ("amputation" ~ "mutation",
+          // "hand" ~ "and"), so the partial match uses the plain readings (fuzzy only for words found nowhere), plus the
+          // containing region of a finger / toe (lexicon "region": ganglion of a finger is coded "Ganglion, hand")
+          notes.length = 0; fillUnits(S, units, notes, false, true);
+          // fallback (ii): partial (E7). A record qualifies when it matches every word but one (the drop-one variants;
+          // two for 4..dropTwoMax words), or, when the query has diagnosis words, at least one of them: site-less codes
+          // (I96 gangrene, L72.0 epidermal cyst, M72.6 necrotizing fasciitis) never contain "left calf" / "right shoulder".
+          // Words that matched nothing anywhere do not count. Rank: for each matched word, its quality plus
+          // W.keep x importance x IDF, so the record keeping the rarer, more meaningful words wins ("paronychia rt thumb"
+          // drops "thumb"); soft words (dorsal, deep, injury ...) and site / laterality words count less than diagnosis words.
+          const live = units.filter(u => u.df > 0).length;
+          if (live) {
+            const cls = units.map(unitClass);
+            const imp = k => (cls[k] === 'soft' ? W.softImp : cls[k] === 'core' ? 1 : cls[k] === 'lat' ? W.latImp : W.siteImp);
+            const pv = {
+              bonus: units.map((u, k) => (u.df ? Math.round(W.keep * imp(k) * Math.log10(S.n / (u.df + 1))) + (cls[k] === 'core' ? W.coreHit : 0) : 0)),
+              qs: units.map((u, k) => imp(k)),
+              core: cls.map((c, k) => c === 'core' && units[k].df > 0),
+              need: Math.max(1, live - (live >= 4 && live <= W.dropTwoMax ? 2 : 1))
+            };
+            pv.hasCore = pv.core.some(Boolean);
+            res = collect(S, units, cs, cv, W.partial, 'partial', limit, boost, asksUnsp, qn, qz, toks, asksEnc, pv);
+            if (res.total) {
+              const td = res.topDropped || [];
+              notes.push({ type: 'partial', dropped: res.dropped || [], topDropped: td, coreDropped: units.filter((u, k) => cls[k] === 'core' && td.indexOf(u.label) >= 0).length });
             }
-          }
-          if (variants.length) {
-            // specificity: a variant that KEEPS the rarer (more specific) tokens outranks one that keeps only common
-            // ones — "paronychia rt thumb" should drop "thumb", not "paronychia".
-            variants.bonus = variants.map(v => { let b = 0; for (const j of v) b += Math.log10(S.n / (units[j].df + 1)); return Math.round(60 * b); });
-            dropped = units.filter((_, k) => used.has(k)).map(u => u.label);
-            res = collect(S, units, cs, cv, W.partial, 'partial', limit, boost, asksUnsp, qn, qz, toks, asksEnc, variants);
-            notes.push({ type: 'partial', dropped });
           }
         }
         if (!res) res = { rows: [], total: 0 };
@@ -1009,6 +1185,18 @@
       let total = 0;
       const latinTok = toks.filter(t => !t.cjk).length, cjkLen = qz.length, onlyOne = U === 1 && us[0].lit.length > 0;
       const zhWhole = cjkLen > 0 && U > 0 && toks.every(t => t.cjk);
+      let qneg = null;   // query words (with their expansions / word forms) for the "without" penalty
+      if (S.hasNeg && U > 0 && !/\bwithout\b|\bw\/o\b|\bno\b|未伴有|無/.test(qn)) {
+        qneg = new Set();
+        for (const t of toks) if (!t.cjk) qneg.add(t.raw);
+        for (const u of us) {
+          for (const w of u.words) qneg.add(w);
+          for (const w of u.simple || []) qneg.add(w);
+          for (const w of u.morph || []) qneg.add(w);
+          for (const e of u.exs) if (/^[a-z]+$/.test(e)) qneg.add(e);
+          for (const pu of u.parts || []) for (const w of pu.words) qneg.add(w);
+        }
+      }
       for (let i = 0; i < n; i++) {
         const c = cs ? cs[i] : 0;
         if (c && S.ct[i]) { // E8: the code tier is pure code order (exact first, then ascending) — no adjustments
@@ -1017,14 +1205,10 @@
           continue;
         }
         let ok = U > 0, sumQ = 0;
-        if (variants) { // E7: record satisfies at least one drop-one variant; its best variant gives the quality sum
-          ok = false;
-          for (let vi = 0; vi < variants.length; vi++) {
-            const vv = variants[vi]; let sq = 0, g = true;
-            for (let k = 0; k < vv.length; k++) { const x = us[vv[k]].q[i]; if (!x) { g = false; break; } sq += x; }
-            if (g) sq += (variants.bonus && variants.bonus[vi]) || 0;
-            if (g && sq > sumQ) { ok = true; sumQ = sq; }
-          }
+        if (variants) { // E7 partial: enough words matched (see searchImpl); each matched word adds its quality + bonus
+          let m = 0, core = false;
+          for (let k = 0; k < U; k++) { const x = us[k].q[i]; if (x) { m++; sumQ += Math.round(x * variants.qs[k]) + variants.bonus[k]; if (variants.core[k]) core = true; } }
+          ok = m >= variants.need || (core && variants.hasCore);
         } else for (let k = 0; k < U; k++) { const v = us[k].q[i]; if (!v) { ok = false; break; } sumQ += v; }
         if (!ok && !c) continue;
         total++;
@@ -1038,7 +1222,10 @@
           s += Math.round(W.cover * cov);
           if (onlyOne && !us[0].cjk && us[0].q[i] === W.qExact && us[0].lit[0].atoms.length === 1 && latinTok === 1 && !us[0].lex.some(le => le.pref)) s += W.exactWord; // (a word with a preferred target is not an exact-word query)
           if (zhWhole && (S.z[i].indexOf(qz) >= 0 || (U === 1 && us[0].q[i] >= W.qLexG))) s += W.zhSubstr;
-          for (let k = 0; k < U; k++) if (us[k].pq && us[k].pq[i]) { s += W.prefer; break; } // E4: flat preferred-target bonus
+          let negc = 0;
+          if (qneg && S.neg[i]) { for (const w of S.neg[i]) if (qneg.has(w)) negc++; if (negc) s -= W.neg * negc; }
+          // E4: flat preferred-target bonus (not for a record that contradicts the query: "laceration with foreign body")
+          if (!negc) { let pb = 0; for (let k = 0; k < U; k++) if (us[k].pq) pb |= us[k].pq[i]; if (pb & 1) s += W.prefer; if (pb & 2) s += W.favor; }
         }
         s += S.prior[i];
         if (!S.bill[i] && !(c && cv[i] === 1)) { s += W.header; flag[i] = 1; }
@@ -1072,7 +1259,8 @@
         const head = items.slice(0, win).sort(cmp);
         for (let k = 0; k < win; k++) items[k] = head[k];
       }
-      const rows = [];
+      const rows = [], miss = variants ? new Uint8Array(U) : null;
+      let topDropped = null;
       for (let k = 0; k < items.length && rows.length < limit; k++) {
         const it = items[k], i = it.i;
         let via;
@@ -1080,8 +1268,11 @@
         else if (viaText === 'partial') via = 'partial';
         else { via = 'text'; for (let u = 0; u < U; u++) if (us[u].q[i] === W.qAlias) { via = 'alias'; break; } }
         rows.push({ rec: S.recs[i], score: it.s, via, terms: null });
+        if (W.explain) rows[rows.length - 1].m = us.map(u => u.label + ':' + u.q[i]).join(' ') + ' base=' + sc[i];   // tools/eval only
+        if (miss) { for (let u = 0; u < U; u++) if (!us[u].q[i]) miss[u] = 1; if (!topDropped) topDropped = us.filter(x => !x.q[i]).map(x => x.label); }
       }
-      return { rows, total };
+      // E7: the partial note lists every word left out by some returned row (topDropped: by the first row)
+      return miss ? { rows, total, dropped: us.filter((_, u) => miss[u]).map(x => x.label), topDropped: topDropped || [] } : { rows, total };
     }
 
     // number of records a lexicon phrase hits (as an expansion target; no lexicon applied) — used by tools/validate_lexicon.js

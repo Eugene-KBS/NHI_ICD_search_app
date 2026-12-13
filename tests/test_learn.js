@@ -79,4 +79,12 @@ t('miss log: record, count, cap 200, clear, export/import', () => {
   const E = L.exportData(); const L2 = mk(); L2.importData(E); assert.strictEqual(L2.misses().length, 200);
   L2.clearMisses(); assert.strictEqual(L2.misses().length, 0);
 });
+t('suggest: similar diagnoses count (ICD prefix), the exact one first, nothing for an unrelated one', () => {
+  const L = mk(); L.commitCase(['S62.610A'], ['64036C']); clock += 13 * 3600 * 1000; L.commitCase(['S62.611A'], ['64090C']);
+  const s = L.suggest('nhi', ['S62.611B'], 5).map(x => x.code);          // same injury, other encounter: exact
+  assert.strictEqual(s[0], '64090C'); assert.ok(s.includes('64036C'), 'right / left finger of the same fracture: similar');
+  assert.deepStrictEqual(L.suggest('nhi', ['L03.116'], 5), []);
+  L.recordUse('nhi', '48001C'); assert.deepStrictEqual(L.suggest('nhi', ['L03.116'], 5), [], 'use counts alone never suggest');
+  assert.ok(!L.suggest('nhi', ['S62.611A', '64090C'], 5).some(x => x.code === '64090C'), 'not already in the tray');
+});
 console.log(process.exitCode ? 'test_learn FAILED' : `test_learn: ${pass} tests passed`);
